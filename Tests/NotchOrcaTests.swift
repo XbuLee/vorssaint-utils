@@ -306,39 +306,61 @@ enum NotchOrcaTests {
     }
 
     private static func jumpActionAndMultiSessionContracts(_ suite: TestSuite) {
-        let agentWithAddress = NotchOrcaAgent(
+        suite.expect(NotchOrcaSupport.isTerminalHandle("term_12345")
+                     && NotchOrcaSupport.isTerminalHandle("pane-terminal-1")
+                     && !NotchOrcaSupport.isTerminalHandle("orca_session_id:abc-123")
+                     && !NotchOrcaSupport.isTerminalHandle("ORCA_SESSION_ID:abc-123")
+                     && !NotchOrcaSupport.isTerminalHandle("   ")
+                     && !NotchOrcaSupport.isTerminalHandle(nil),
+                     "isTerminalHandle distinguishes real terminal handles from orca_session_id handles")
+
+        let agentWithSessionAddress = NotchOrcaAgent(
             id: "a1", state: "working", agentType: "codex", prompt: nil, taskTitle: "Refactor API",
             displayName: nil, conversationName: nil, toolName: "execute", toolInput: "swift test",
             lastAssistantMessage: nil, address: "orca_session_id:abc-123", orcaSessionId: "abc-123",
             paneKey: "pane-a1", activityStatus: "working", activityUnread: false, activityTitle: nil,
             stateStartedAt: 1_700_000_000, updatedAt: 1_700_000_100
         )
-        let agentPaneOnly = NotchOrcaAgent(
+        let agentWithTerminalHandle = NotchOrcaAgent(
             id: "a2", state: "done", agentType: "claude", prompt: "Summarize PR", taskTitle: nil,
             displayName: "PR Review", conversationName: nil, toolName: nil,
-            lastAssistantMessage: "Looks good", address: nil, orcaSessionId: nil,
-            paneKey: "structured-agent-session-pane-only", activityStatus: "done", activityUnread: true,
+            lastAssistantMessage: "Looks good", address: "term_98765", orcaSessionId: nil,
+            paneKey: "pane-a2", activityStatus: "done", activityUnread: true,
             activityTitle: nil, stateStartedAt: 1_699_999_000, updatedAt: 1_699_999_500
         )
         let multiAgentWorkspace = NotchOrcaWorkspaceItem(
             id: "wt1", worktreeId: "repo::/path", workspaceKind: "git", displayName: "wt1",
             repo: "r", branch: "main", bot: nil, status: "working", sidebarStatus: nil,
             unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_100,
-            agents: [agentPaneOnly, agentWithAddress]
+            agents: [agentWithTerminalHandle, agentWithSessionAddress]
         )
 
         suite.expect(multiAgentWorkspace.sortedAgents.map(\.id) == ["a1", "a2"],
                      "multi-agent workspace sorts working sub-sessions ahead of done sub-sessions")
 
         let workspaceAction = NotchOrcaSupport.jumpAction(for: multiAgentWorkspace)
-        suite.expect(workspaceAction == .terminalSwitch(handle: "orca_session_id:abc-123")
-                     && NotchOrcaSupport.cliArguments(for: workspaceAction) == ["terminal", "switch", "--terminal", "orca_session_id:abc-123"],
-                     "workspace jump uses primary session address")
+        suite.expect(workspaceAction == .worktreeActivate(worktreeId: "repo::/path")
+                     && NotchOrcaSupport.cliArguments(for: workspaceAction) == ["worktree", "activate", "--worktree", "id:repo::/path"],
+                     "git workspace whose primary agent is orca_session_id routes to worktree activate")
 
-        let secondAgentAction = NotchOrcaSupport.jumpAction(for: agentPaneOnly, in: multiAgentWorkspace)
-        suite.expect(secondAgentAction == .terminalSwitch(handle: "structured-agent-session-pane-only")
-                     && NotchOrcaSupport.cliArguments(for: secondAgentAction) == ["terminal", "switch", "--terminal", "structured-agent-session-pane-only"],
-                     "sub-session jump uses that sub-session's own paneKey fallback handle")
+        let sessionAgentAction = NotchOrcaSupport.jumpAction(for: agentWithSessionAddress, in: multiAgentWorkspace)
+        suite.expect(sessionAgentAction == .worktreeActivate(worktreeId: "repo::/path"),
+                     "chat session sub-row in git worktree routes to worktree activate instead of terminal switch")
+
+        let terminalAgentAction = NotchOrcaSupport.jumpAction(for: agentWithTerminalHandle, in: multiAgentWorkspace)
+        suite.expect(terminalAgentAction == .terminalSwitch(handle: "term_98765")
+                     && NotchOrcaSupport.cliArguments(for: terminalAgentAction) == ["terminal", "switch", "--terminal", "term_98765"],
+                     "sub-session with real term_ handle routes to terminal switch")
+
+        let terminalPrimaryWorkspace = NotchOrcaWorkspaceItem(
+            id: "wt-term", worktreeId: "repo::/path-term", workspaceKind: "git", displayName: "wt-term",
+            repo: "r", branch: "main", bot: nil, status: "done", sidebarStatus: nil,
+            unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_000,
+            agents: [agentWithTerminalHandle]
+        )
+        suite.expect(NotchOrcaSupport.jumpAction(for: terminalPrimaryWorkspace) == .terminalSwitch(handle: "term_98765")
+                     && NotchOrcaSupport.fallbackWorktreeId(for: terminalPrimaryWorkspace) == "repo::/path-term",
+                     "workspace with real term_ primary handle routes to terminal switch and keeps git worktree fallback")
 
         let agentSessionOnly = NotchOrcaAgent(
             id: "a3", state: "done", agentType: "claude", prompt: nil, taskTitle: nil,
@@ -346,14 +368,24 @@ enum NotchOrcaTests {
             address: nil, orcaSessionId: "def-456",
             activityStatus: nil, activityUnread: false, activityTitle: nil, updatedAt: 10
         )
-        let withSessionOnly = NotchOrcaWorkspaceItem(
+        let folderWithSession = NotchOrcaWorkspaceItem(
             id: "wt2", worktreeId: "folder:1", workspaceKind: "folder-workspace", displayName: "Bot",
             repo: "Bots", branch: nil, bot: "Bot", status: "done", sidebarStatus: nil,
             unread: false, needsYouCount: 0, lastActivityAt: 10, agents: [agentSessionOnly]
         )
-        let sessionAction = NotchOrcaSupport.jumpAction(for: agentSessionOnly, in: withSessionOnly)
-        suite.expect(sessionAction == .terminalSwitch(handle: "orca_session_id:def-456"),
-                     "bare orcaSessionId is normalized with orca_session_id: prefix")
+        suite.expect(NotchOrcaSupport.jumpAction(for: folderWithSession) == .openAppOnly
+                     && NotchOrcaSupport.jumpAction(for: agentSessionOnly, in: folderWithSession) == .openAppOnly
+                     && NotchOrcaSupport.fallbackWorktreeId(for: folderWithSession) == nil,
+                     "folder-workspace with orca_session_id routes to openAppOnly with no worktree fallback")
+
+        let folderWithTerminal = NotchOrcaWorkspaceItem(
+            id: "wt2-term", worktreeId: "folder:2", workspaceKind: "folder-workspace", displayName: "BotTerm",
+            repo: "Bots", branch: nil, bot: "BotTerm", status: "done", sidebarStatus: nil,
+            unread: false, needsYouCount: 0, lastActivityAt: 10, agents: [agentWithTerminalHandle]
+        )
+        suite.expect(NotchOrcaSupport.jumpAction(for: folderWithTerminal) == .terminalSwitch(handle: "term_98765")
+                     && NotchOrcaSupport.fallbackWorktreeId(for: folderWithTerminal) == nil,
+                     "folder-workspace with real term_ handle still uses terminal switch without git fallback")
 
         let gitNoAgents = NotchOrcaWorkspaceItem(
             id: "wt3", worktreeId: "repo::/path3", workspaceKind: "git", displayName: "wt3",

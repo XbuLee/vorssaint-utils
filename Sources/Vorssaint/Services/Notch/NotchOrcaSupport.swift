@@ -538,21 +538,34 @@ enum NotchOrcaSupport {
         return candidates.filter { seen.insert($0).inserted }
     }
 
+    static func isTerminalHandle(_ handle: String?) -> Bool {
+        guard let clean = trimmed(handle) else { return false }
+        return !clean.lowercased().hasPrefix("orca_session_id:")
+    }
+
+    static func fallbackWorktreeId(for item: NotchOrcaWorkspaceItem) -> String? {
+        guard !item.isFolderWorkspace, let worktreeId = trimmed(item.worktreeId) else { return nil }
+        return worktreeId
+    }
+
     static func jumpAction(for item: NotchOrcaWorkspaceItem) -> NotchOrcaJumpAction {
-        if let handle = item.jumpHandle, !handle.isEmpty {
+        if let handle = item.jumpHandle, isTerminalHandle(handle) {
             return .terminalSwitch(handle: handle)
         }
-        if !item.isFolderWorkspace, !item.worktreeId.isEmpty {
-            return .worktreeActivate(worktreeId: item.worktreeId)
+        if let worktreeId = fallbackWorktreeId(for: item) {
+            return .worktreeActivate(worktreeId: worktreeId)
         }
         return .openAppOnly
     }
 
     static func jumpAction(for agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) -> NotchOrcaJumpAction {
-        if let handle = agent.jumpHandle, !handle.isEmpty {
+        if let handle = agent.jumpHandle, isTerminalHandle(handle) {
             return .terminalSwitch(handle: handle)
         }
-        return jumpAction(for: item)
+        if let worktreeId = fallbackWorktreeId(for: item) {
+            return .worktreeActivate(worktreeId: worktreeId)
+        }
+        return .openAppOnly
     }
 
     static func cliArguments(for action: NotchOrcaJumpAction) -> [String] {

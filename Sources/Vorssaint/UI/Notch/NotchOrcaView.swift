@@ -70,7 +70,7 @@ struct NotchOrcaView: View {
                 }
                 .disabled(orca.isRefreshing)
                 NotchIconButton(symbol: "arrow.up.forward.app", title: text.openOrca) {
-                    orca.openOrcaApp()
+                    openOrcaApp()
                 }
             }
         }
@@ -239,8 +239,8 @@ struct NotchOrcaView: View {
                                 now: now,
                                 isExpanded: expandedWorkspaceIDs.contains(item.id),
                                 onToggleExpand: { toggleExpanded(item.id) },
-                                onTapWorkspace: { orca.jump(to: item) },
-                                onTapAgent: { agent in orca.jump(to: agent, in: item) }
+                                onTapWorkspace: { jump(to: item) },
+                                onTapAgent: { agent in jump(to: agent, in: item) }
                             )
                         }
                     }
@@ -259,8 +259,8 @@ struct NotchOrcaView: View {
                     now: now,
                     isExpanded: expandedWorkspaceIDs.contains(item.id),
                     onToggleExpand: { toggleExpanded(item.id) },
-                    onTapWorkspace: { orca.jump(to: item) },
-                    onTapAgent: { agent in orca.jump(to: agent, in: item) }
+                    onTapWorkspace: { jump(to: item) },
+                    onTapAgent: { agent in jump(to: agent, in: item) }
                 )
             }
         }
@@ -306,6 +306,21 @@ struct NotchOrcaView: View {
         } else {
             expandedWorkspaceIDs.insert(id)
         }
+    }
+
+    private func jump(to item: NotchOrcaWorkspaceItem) {
+        if !preview { NotchService.shared.collapse() }
+        orca.jump(to: item)
+    }
+
+    private func jump(to agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) {
+        if !preview { NotchService.shared.collapse() }
+        orca.jump(to: agent, in: item)
+    }
+
+    private func openOrcaApp() {
+        if !preview { NotchService.shared.collapse() }
+        orca.openOrcaApp()
     }
 }
 
@@ -392,7 +407,7 @@ private struct NotchOrcaTaskCard: View {
                     .overlay(Color.white.opacity(0.08))
                 VStack(spacing: 3) {
                     ForEach(item.sortedAgents) { agent in
-                        NotchOrcaSubsessionRow(agent: agent, text: text, now: now) {
+                        NotchOrcaSubsessionRow(agent: agent, item: item, text: text, now: now) {
                             onTapAgent(agent)
                         }
                     }
@@ -554,7 +569,7 @@ private struct NotchOrcaTaskRow: View {
                                 .lineLimit(1)
                         }
 
-                        Image(systemName: "arrow.up.forward")
+                        Image(systemName: NotchOrcaSupport.jumpAction(for: item) == .openAppOnly ? "arrow.up.forward.app" : "arrow.up.forward")
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.35))
                     }
@@ -579,7 +594,7 @@ private struct NotchOrcaTaskRow: View {
                     .overlay(Color.white.opacity(0.08))
                 VStack(spacing: 3) {
                     ForEach(item.sortedAgents) { agent in
-                        NotchOrcaSubsessionRow(agent: agent, text: text, now: now) {
+                        NotchOrcaSubsessionRow(agent: agent, item: item, text: text, now: now) {
                             onTapAgent(agent)
                         }
                     }
@@ -636,6 +651,7 @@ private struct NotchOrcaSessionsToggle: View {
 
 private struct NotchOrcaSubsessionRow: View {
     let agent: NotchOrcaAgent
+    let item: NotchOrcaWorkspaceItem
     let text: NotchOrcaStrings
     let now: Date
     let onTap: () -> Void
@@ -647,7 +663,11 @@ private struct NotchOrcaSubsessionRow: View {
     }
 
     private var helpText: String {
-        NotchOrcaUIStyle.tooltip(for: agent, now: now, text: text)
+        NotchOrcaUIStyle.tooltip(for: agent, in: item, now: now, text: text)
+    }
+
+    private var jumpSymbol: String {
+        NotchOrcaSupport.jumpAction(for: agent, in: item) == .openAppOnly ? "arrow.up.forward.app" : "arrow.up.forward"
     }
 
     var body: some View {
@@ -695,7 +715,7 @@ private struct NotchOrcaSubsessionRow: View {
                         .lineLimit(1)
                 }
 
-                Image(systemName: "arrow.up.forward")
+                Image(systemName: jumpSymbol)
                     .font(.system(size: 8.5, weight: .medium))
                     .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.35))
             }
@@ -760,11 +780,19 @@ private enum NotchOrcaUIStyle {
         if !item.subtitleText.isEmpty {
             parts.append(item.subtitleText)
         }
-        parts.append(text.jumpHint)
+        let jumpHint = NotchOrcaSupport.jumpAction(for: item) == .openAppOnly
+            ? text.folderJumpHint
+            : text.jumpHint
+        parts.append(jumpHint)
         return parts.joined(separator: " · ")
     }
 
-    static func tooltip(for agent: NotchOrcaAgent, now: Date, text: NotchOrcaStrings) -> String {
+    static func tooltip(
+        for agent: NotchOrcaAgent,
+        in item: NotchOrcaWorkspaceItem,
+        now: Date,
+        text: NotchOrcaStrings
+    ) -> String {
         var parts: [String] = [statusText(for: agent.effectiveState, text: text)]
         let ts = agent.effectiveState == .working ? agent.workingReferenceTime : agent.activityReferenceTime
         if let exact = NotchOrcaSupport.formatExactTime(ts, now: now) {
@@ -779,7 +807,10 @@ private enum NotchOrcaUIStyle {
         if !agent.sessionSubtitle.isEmpty {
             parts.append(agent.sessionSubtitle)
         }
-        parts.append(text.jumpSessionHint)
+        let jumpHint = NotchOrcaSupport.jumpAction(for: agent, in: item) == .openAppOnly
+            ? text.folderJumpHint
+            : text.jumpSessionHint
+        parts.append(jumpHint)
         return parts.joined(separator: " · ")
     }
 }
