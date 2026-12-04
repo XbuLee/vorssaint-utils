@@ -16,6 +16,8 @@ final class NotchOrcaService: ObservableObject {
 
     @Published private(set) var snapshot = NotchOrcaSnapshot.initial
     @Published private(set) var isRefreshing = false
+    @Published private(set) var timeWindow: NotchOrcaTimeWindow = NotchOrcaTimeWindow.current()
+    @Published private(set) var viewMode: NotchOrcaViewMode = NotchOrcaViewMode.current()
 
     private var enabled = false
     private var notchExpanded = false
@@ -32,6 +34,15 @@ final class NotchOrcaService: ObservableObject {
     }
 
     func syncWithPreferences() {
+        let preferredWindow = NotchOrcaTimeWindow.current()
+        if timeWindow != preferredWindow {
+            timeWindow = preferredWindow
+        }
+        let preferredMode = NotchOrcaViewMode.current()
+        if viewMode != preferredMode {
+            viewMode = preferredMode
+        }
+
         let shouldRun = NotchOrcaSupport.isEnabled()
         guard shouldRun else {
             stop()
@@ -42,6 +53,27 @@ final class NotchOrcaService: ObservableObject {
         updateTimer()
         if !wasEnabled || snapshot.updatedAt == nil {
             refreshNow()
+        }
+    }
+
+    func setViewMode(_ mode: NotchOrcaViewMode) {
+        guard viewMode != mode else { return }
+        viewMode = mode
+        NotchOrcaViewMode.save(mode)
+    }
+
+    func toggleViewMode() {
+        setViewMode(viewMode == .board ? .list : .board)
+    }
+
+    func setTimeWindow(_ window: NotchOrcaTimeWindow) {
+        guard timeWindow != window else { return }
+        let previous = timeWindow
+        timeWindow = window
+        NotchOrcaTimeWindow.save(window)
+        Self.log.info("Switched Orca time window: \(previous.rawValue, privacy: .public) -> \(window.rawValue, privacy: .public)")
+        if enabled {
+            refreshNow(force: true)
         }
     }
 
@@ -64,12 +96,15 @@ final class NotchOrcaService: ObservableObject {
         }
     }
 
-    func refreshNow() {
-        guard enabled, !isRefreshing else { return }
+    func refreshNow(force: Bool = false) {
+        guard enabled else { return }
+        guard force || !isRefreshing else { return }
         isRefreshing = true
         refreshGeneration &+= 1
         let generation = refreshGeneration
         let cachedPath = resolvedCLIPath
+        let window = timeWindow
+        let args = NotchOrcaSupport.psArguments(for: window)
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let cliPath = Self.resolveCLIPath(cached: cachedPath)
@@ -91,7 +126,7 @@ final class NotchOrcaService: ObservableObject {
 
             let outcome = Self.runCLI(
                 path: cliPath,
-                arguments: ["worktree", "ps", "--since", "24h", "--json"],
+                arguments: args,
                 timeout: Self.pollTimeout
             )
             DispatchQueue.main.async {
@@ -105,31 +140,12 @@ final class NotchOrcaService: ObservableObject {
 
     func jump(to item: NotchOrcaWorkspaceItem) {
         let action = NotchOrcaSupport.jumpAction(for: item)
-        let args = NotchOrcaSupport.cliArguments(for: action)
-        let cachedPath = resolvedCLIPath
+        performJump(action: action, label: item.headlineTitle)
+    }
 
-        openOrcaApp()
-
-        guard !args.isEmpty else {
-            Self.log.info("Jump action for \(item.headlineTitle, privacy: .public): activate Orca app only")
-            return
-        }
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let cliPath = Self.resolveCLIPath(cached: cachedPath) else {
-                Self.log.error("Jump skipped: orca CLI unavailable")
-                return
-            }
-            let outcome = Self.runCLI(path: cliPath, arguments: args, timeout: Self.jumpTimeout)
-            let commandDesc = args.joined(separator: " ")
-            if outcome.timedOut {
-                Self.log.error("Jump command timed out: orca \(commandDesc, privacy: .public)")
-            } else if outcome.exitCode != 0 {
-                Self.log.error("Jump command failed (exit \(outcome.exitCode)): orca \(commandDesc, privacy: .public) stderr=\(outcome.stderr, privacy: .public)")
-            } else {
-                Self.log.info("Jump command succeeded (exit 0): orca \(commandDesc, privacy: .public)")
-            }
-        }
+    func jump(to agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) {
+        let action = NotchOrcaSupport.jumpAction(for: agent, in: item)
+        performJump(action: action, label: "\(item.headlineTitle)/\(agent.sessionTitle)")
     }
 
     func openOrcaApp() {
@@ -158,20 +174,49 @@ final class NotchOrcaService: ObservableObject {
         }
     }
 
+    private func performJump(action: NotchOrcaJumpAction, label: String) {
+        let args = NotchOrcaSupport.cliArguments(for: action)
+        let cachedPath = resolvedCLIPath
+
+        openOrcaApp()
+
+        guard !args.isEmpty else {
+            Self.log.info("Jump action for \(label, privacy: .public): activate Orca app only")
+            return
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let cliPath = Self.resolveCLIPath(cached: cachedPath) else {
+                Self.log.error("Jump skipped for \(label, privacy: .public): orca CLI unavailable")
+                return
+            }
+            let outcome = Self.runCLI(path: cliPath, arguments: args, timeout: Self.jumpTimeout)
+            let commandDesc = args.joined(separator: " ")
+            if outcome.timedOut {
+                Self.log.error("Jump timed out for \(label, privacy: .public): orca \(commandDesc, privacy: .public)")
+            } else if outcome.exitCode != 0 {
+                Self.log.error("Jump failed (exit \(outcome.exitCode)) for \(label, privacy: .public): orca \(commandDesc, privacy: .public) stderr=\(outcome.stderr, privacy: .public)")
+            } else {
+                Self.log.info("Jump succeeded (exit 0) for \(label, privacy: .public): orca \(commandDesc, privacy: .public)")
+            }
+        }
+    }
+
     private func finishRefresh() {
         isRefreshing = false
         updateTimer()
     }
 
     private func applyPollOutcome(_ outcome: CLIOutcome, cliPath: String) {
+        let now = Date()
         if outcome.timedOut {
             Self.log.error("orca worktree ps timed out after \(Self.pollTimeout, privacy: .public)s")
             snapshot = NotchOrcaSnapshot(
                 connection: .failed("Timed out"),
                 items: snapshot.items,
-                summary: snapshot.summary,
+                summary: NotchOrcaSupport.summarize(snapshot.items, now: now),
                 cliPath: cliPath,
-                updatedAt: Date()
+                updatedAt: now
             )
             return
         }
@@ -182,22 +227,22 @@ final class NotchOrcaService: ObservableObject {
             snapshot = NotchOrcaSnapshot(
                 connection: .failed(detail),
                 items: snapshot.items,
-                summary: snapshot.summary,
+                summary: NotchOrcaSupport.summarize(snapshot.items, now: now),
                 cliPath: cliPath,
-                updatedAt: Date()
+                updatedAt: now
             )
             return
         }
 
         switch NotchOrcaSupport.parseWorktreesJSON(outcome.stdout) {
         case .success(let items):
-            let summary = NotchOrcaSupport.summarize(items)
+            let summary = NotchOrcaSupport.summarize(items, now: now)
             snapshot = NotchOrcaSnapshot(
                 connection: .connected,
                 items: items,
                 summary: summary,
                 cliPath: cliPath,
-                updatedAt: Date()
+                updatedAt: now
             )
         case .failure(let error):
             let detail: String
@@ -210,9 +255,9 @@ final class NotchOrcaService: ObservableObject {
             snapshot = NotchOrcaSnapshot(
                 connection: .failed(detail),
                 items: snapshot.items,
-                summary: snapshot.summary,
+                summary: NotchOrcaSupport.summarize(snapshot.items, now: now),
                 cliPath: cliPath,
-                updatedAt: Date()
+                updatedAt: now
             )
         }
     }

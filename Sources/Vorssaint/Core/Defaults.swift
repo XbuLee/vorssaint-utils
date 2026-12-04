@@ -939,6 +939,8 @@ enum DefaultsKey {
     // Watch: any part of any window read live in the island.
     static let notchWatchEnabled = "notchWatchEnabled"
     static let notchOrcaEnabled = "notchOrcaEnabled"
+    static let notchOrcaViewMode = "notchOrcaViewMode"
+    static let notchOrcaTimeWindow = "notchOrcaTimeWindow"
     static let notchWatchSound = "notchWatchSound"
     static let notchWatchCondition = "notchWatchCondition"
     static let notchCalendarEnabled = "notchCalendarEnabled"
@@ -1601,6 +1603,8 @@ enum Defaults {
         DefaultsKey.notchDownloadsEnabled: true,
         DefaultsKey.notchWatchEnabled: true,
         DefaultsKey.notchOrcaEnabled: true,
+        DefaultsKey.notchOrcaViewMode: NotchOrcaViewMode.board.rawValue,
+        DefaultsKey.notchOrcaTimeWindow: NotchOrcaTimeWindow.twentyFourHours.rawValue,
         DefaultsKey.notchWatchSound: true,
         DefaultsKey.notchWatchCondition: NotchWatchCondition.changes.rawValue,
         DefaultsKey.notchEnabled: false,

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import CoreGraphics
 import Foundation
 
 enum NotchOrcaTests {
     static func run(_ suite: TestSuite) {
         parsingContracts(suite)
-        sortingAndSummaryContracts(suite)
+        timestampAndFormattingContracts(suite)
+        timeWindowAndViewModeContracts(suite)
+        sortingFilterAndGroupingContracts(suite)
         pollingContracts(suite)
-        jumpActionContracts(suite)
+        jumpActionAndMultiSessionContracts(suite)
+        compactStripAndWidthContracts(suite)
         cliPathContracts(suite)
         gateAndLocalizationContracts(suite)
     }
@@ -30,17 +34,28 @@ enum NotchOrcaTests {
                 "sidebarStatus": "working",
                 "unread": false,
                 "isArchived": false,
+                "createdAt": 1796371000000,
                 "lastActivityAt": 1796372191291,
+                "lastOutputAt": 1796372195000,
+                "linkedPR": {
+                  "number": 42,
+                  "title": "Upgrade Orca dashboard",
+                  "state": "OPEN",
+                  "url": "https://github.com/example/repo/pull/42"
+                },
                 "linkedItems": [],
                 "agents": [
                   {
+                    "paneKey": "pane-1",
                     "address": "orca_session_id:886fa0a0-9d14-4921-919d-fa9d879030cd",
                     "orcaSessionId": "886fa0a0-9d14-4921-919d-fa9d879030cd",
                     "state": "working",
                     "agentType": "antigravity",
                     "taskTitle": "Build Orca Notch tab",
                     "toolName": "edit_file",
+                    "toolInput": "NotchOrcaView.swift",
                     "lastAssistantMessage": "Applying changes",
+                    "stateStartedAt": 1796372000000,
                     "updatedAt": 1796372200000,
                     "activity": {
                       "status": "working",
@@ -67,6 +82,7 @@ enum NotchOrcaTests {
                 ],
                 "agents": [
                   {
+                    "paneKey": "pane-2a",
                     "address": "orca_session_id:2241d2c1-cbb7-42c8-b809-f21dac105972",
                     "orcaSessionId": "2241d2c1-cbb7-42c8-b809-f21dac105972",
                     "state": "done",
@@ -107,8 +123,12 @@ enum NotchOrcaTests {
                          && first.cleanBranch == "XbuLee/feat-notch-orca"
                          && first.effectiveState == .working
                          && first.agentBadge == "Antigravity"
+                         && first.linkedPR?.badgeText == "PR #42"
+                         && first.createdAt == 1796371000.0
+                         && first.lastOutputAt == 1796372195.0
+                         && first.primaryAgent?.stateStartedAt == 1796372000.0
                          && first.subtitleText.contains("edit_file"),
-                         "git worktree fields, branch prefix stripping, and working tool subtitle parse cleanly")
+                         "git worktree fields, linkedPR, millisecond timestamps, and working tool subtitle parse cleanly")
             let second = items[1]
             suite.expect(second.displayName == "AiSpace管家"
                          && second.isFolderWorkspace
@@ -140,46 +160,133 @@ enum NotchOrcaTests {
                      "missing worktrees key fails gracefully")
     }
 
-    private static func sortingAndSummaryContracts(_ suite: TestSuite) {
+    private static func timestampAndFormattingContracts(_ suite: TestSuite) {
+        // Millisecond vs second normalization
+        suite.expect(NotchOrcaSupport.parseTimestamp(1796371869014) == 1796371869.014,
+                     "millisecond Unix timestamp normalizes to seconds")
+        suite.expect(NotchOrcaSupport.parseTimestamp("1796371869000") == 1796371869.0,
+                     "numeric string millisecond timestamp normalizes to seconds")
+        suite.expect(NotchOrcaSupport.parseTimestamp(1796371869) == 1796371869.0,
+                     "second-scale Unix timestamp stays in seconds")
+        suite.expect(NotchOrcaSupport.parseTimestamp(NSNull()) == nil
+                     && NotchOrcaSupport.parseTimestamp("invalid") == nil
+                     && NotchOrcaSupport.parseTimestamp(-5) == nil
+                     && NotchOrcaSupport.parseTimestamp(true) == nil,
+                     "null, negative, boolean, and malformed timestamps fail safely to nil")
+
+        let en = FeatureStrings.notchOrca(.enUS)
+        let zh = FeatureStrings.notchOrca(.zhHans)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 15, minute: 30))!
+        let nowSec = now.timeIntervalSince1970
+
+        // Working duration formatting
+        suite.expect(NotchOrcaSupport.formatWorkingDuration(since: nowSec - 25, now: now, text: zh) == "刚刚",
+                     "sub-minute working duration shows justNow")
+        suite.expect(NotchOrcaSupport.formatWorkingDuration(since: nowSec - 180, now: now, text: en) == "3m",
+                     "minute-range working duration shows Nm")
+        suite.expect(NotchOrcaSupport.formatWorkingDuration(since: nowSec - (72 * 60), now: now, text: en) == "1h 12m",
+                     "hour-range working duration shows Nh Nm")
+
+        // Relative time formatting
+        suite.expect(NotchOrcaSupport.formatRelativeTime(for: nowSec - 20, now: now, text: zh, calendar: utc) == "刚刚",
+                     "sub-minute relative time shows justNow")
+        suite.expect(NotchOrcaSupport.formatRelativeTime(for: nowSec - 12 * 60, now: now, text: zh, calendar: utc) == "12m 前",
+                     "minute-range relative time uses minutesAgoFormat")
+        suite.expect(NotchOrcaSupport.formatRelativeTime(for: nowSec - 2 * 3600, now: now, text: en, calendar: utc) == "2h ago",
+                     "hour-range relative time uses hoursAgoFormat")
+        suite.expect(NotchOrcaSupport.formatRelativeTime(for: nowSec - 26 * 3600, now: now, text: zh, calendar: utc) == "昨天",
+                     "previous-day relative time shows yesterday")
+        suite.expect(NotchOrcaSupport.formatRelativeTime(for: nowSec - 75 * 3600, now: now, text: en, calendar: utc) == "3d ago",
+                     "multi-day relative time uses daysAgoFormat")
+
+        // Exact tooltip time formatting
+        suite.expect(NotchOrcaSupport.formatExactTime(nowSec - 30 * 60, now: now, calendar: utc, timeZone: utc.timeZone) == "15:00",
+                     "same-day exact time formats as HH:mm")
+        suite.expect(NotchOrcaSupport.formatExactTime(nowSec - 30 * 3600, now: now, calendar: utc, timeZone: utc.timeZone) == "12-03 09:30",
+                     "earlier-day exact time formats as MM-dd HH:mm")
+    }
+
+    private static func timeWindowAndViewModeContracts(_ suite: TestSuite) {
+        suite.expect(NotchOrcaSupport.psArguments(for: .oneHour) == ["worktree", "ps", "--since", "1h", "--json"]
+                     && NotchOrcaSupport.psArguments(for: .twentyFourHours) == ["worktree", "ps", "--since", "24h", "--json"]
+                     && NotchOrcaSupport.psArguments(for: .sevenDays) == ["worktree", "ps", "--since", "7d", "--json"],
+                     "time windows map to exact orca worktree ps --since arguments")
+
+        let domain = "com.vorssaint.tests.notch-orca-prefs"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        defer { defaults.removePersistentDomain(forName: domain) }
+
+        suite.expect(NotchOrcaViewMode.current(in: defaults) == .board
+                     && NotchOrcaTimeWindow.current(in: defaults) == .twentyFourHours,
+                     "defaults fall back to board view and 24h window")
+
+        NotchOrcaViewMode.save(.list, in: defaults)
+        NotchOrcaTimeWindow.save(.sevenDays, in: defaults)
+        suite.expect(NotchOrcaViewMode.current(in: defaults) == .list
+                     && NotchOrcaTimeWindow.current(in: defaults) == .sevenDays,
+                     "view mode and time window persist via UserDefaults")
+    }
+
+    private static func sortingFilterAndGroupingContracts(_ suite: TestSuite) {
+        let now = Date(timeIntervalSince1970: 1_700_001_000)
         let idle = NotchOrcaWorkspaceItem(
             id: "idle", worktreeId: "idle", workspaceKind: "git", displayName: "Idle",
             repo: "r", branch: "main", bot: nil, status: "inactive", sidebarStatus: "inactive",
-            unread: false, needsYouCount: 0, lastActivityAt: 500, agents: []
+            unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_500, agents: []
         )
         let unread = NotchOrcaWorkspaceItem(
             id: "unread", worktreeId: "unread", workspaceKind: "git", displayName: "Unread",
             repo: "r", branch: "b", bot: nil, status: "inactive", sidebarStatus: "done",
-            unread: true, needsYouCount: 0, lastActivityAt: 100, agents: []
+            unread: true, needsYouCount: 0, lastActivityAt: 1_700_000_100, agents: []
         )
         let needsYou = NotchOrcaWorkspaceItem(
             id: "needs", worktreeId: "needs", workspaceKind: "folder-workspace", displayName: "NeedsYou",
             repo: "Bots", branch: nil, bot: "Helper", status: "inactive", sidebarStatus: nil,
-            unread: false, needsYouCount: 1, lastActivityAt: 50, agents: []
+            unread: false, needsYouCount: 1, lastActivityAt: 1_700_000_050, agents: []
         )
         let workingOld = NotchOrcaWorkspaceItem(
             id: "w1", worktreeId: "w1", workspaceKind: "git", displayName: "WorkOld",
             repo: "r", branch: "w1", bot: nil, status: "working", sidebarStatus: "working",
-            unread: false, needsYouCount: 0, lastActivityAt: 200, agents: []
+            unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_760, agents: []
         )
         let workingNew = NotchOrcaWorkspaceItem(
             id: "w2", worktreeId: "w2", workspaceKind: "git", displayName: "WorkNew",
             repo: "r", branch: "w2", bot: nil, status: "working", sidebarStatus: "working",
-            unread: false, needsYouCount: 0, lastActivityAt: 900, agents: []
+            unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_900, agents: []
         )
 
         let sorted = NotchOrcaSupport.sortItems([idle, unread, workingOld, needsYou, workingNew])
         suite.expect(sorted.map(\.id) == ["w2", "w1", "needs", "unread", "idle"],
                      "items sort by working > needsYou > unread > done/idle, then newest activity first")
 
-        let summary = NotchOrcaSupport.summarize(sorted)
+        let runningOnly = NotchOrcaSupport.filterItems(sorted, by: .running)
+        let attentionOnly = NotchOrcaSupport.filterItems(sorted, by: .attention)
+        let allItems = NotchOrcaSupport.filterItems(sorted, by: .all)
+        suite.expect(runningOnly.map(\.id) == ["w2", "w1"]
+                     && attentionOnly.map(\.id) == ["needs", "unread"]
+                     && allItems.count == 5,
+                     "status filter chips filter into all, running, and attention sets")
+
+        let groups = NotchOrcaSupport.groupItems([idle, unread, workingOld, needsYou, workingNew])
+        suite.expect(groups.map(\.kind) == [.running, .attention, .recent]
+                     && groups[0].items.map(\.id) == ["w2", "w1"]
+                     && groups[1].items.map(\.id) == ["needs", "unread"]
+                     && groups[2].items.map(\.id) == ["idle"],
+                     "board view groups items into running, attention, and recent in priority order")
+
+        let summary = NotchOrcaSupport.summarize(sorted, now: now)
         suite.expect(summary.workingCount == 2
                      && summary.attentionCount == 2
                      && summary.totalActiveCount == 5
                      && summary.showsCompactActivity
-                     && summary.compactReading == "2·2",
-                     "summary counts working, attention, total active, and compact reading")
+                     && summary.compactElapsedText == "4m"
+                     && summary.compactReading == "2 · 4m · 2",
+                     "summary computes counts, earliest working duration, and compact reading")
 
-        let idleSummary = NotchOrcaSupport.summarize([idle])
+        let idleSummary = NotchOrcaSupport.summarize([idle], now: now)
         suite.expect(!idleSummary.showsCompactActivity && idleSummary.compactReading.isEmpty,
                      "all-idle summary hides compact activity")
     }
@@ -198,25 +305,43 @@ enum NotchOrcaTests {
                      "collapsed idle notch backs off to idle polling frequency")
     }
 
-    private static func jumpActionContracts(_ suite: TestSuite) {
+    private static func jumpActionAndMultiSessionContracts(_ suite: TestSuite) {
         let agentWithAddress = NotchOrcaAgent(
-            id: "a1", state: "working", agentType: "codex", prompt: nil, taskTitle: nil,
-            displayName: nil, conversationName: nil, toolName: nil, lastAssistantMessage: nil,
-            address: "orca_session_id:abc-123", orcaSessionId: "abc-123",
-            activityStatus: nil, activityUnread: false, activityTitle: nil, updatedAt: 10
+            id: "a1", state: "working", agentType: "codex", prompt: nil, taskTitle: "Refactor API",
+            displayName: nil, conversationName: nil, toolName: "execute", toolInput: "swift test",
+            lastAssistantMessage: nil, address: "orca_session_id:abc-123", orcaSessionId: "abc-123",
+            paneKey: "pane-a1", activityStatus: "working", activityUnread: false, activityTitle: nil,
+            stateStartedAt: 1_700_000_000, updatedAt: 1_700_000_100
         )
-        let withTerminal = NotchOrcaWorkspaceItem(
+        let agentPaneOnly = NotchOrcaAgent(
+            id: "a2", state: "done", agentType: "claude", prompt: "Summarize PR", taskTitle: nil,
+            displayName: "PR Review", conversationName: nil, toolName: nil,
+            lastAssistantMessage: "Looks good", address: nil, orcaSessionId: nil,
+            paneKey: "structured-agent-session-pane-only", activityStatus: "done", activityUnread: true,
+            activityTitle: nil, stateStartedAt: 1_699_999_000, updatedAt: 1_699_999_500
+        )
+        let multiAgentWorkspace = NotchOrcaWorkspaceItem(
             id: "wt1", worktreeId: "repo::/path", workspaceKind: "git", displayName: "wt1",
             repo: "r", branch: "main", bot: nil, status: "working", sidebarStatus: nil,
-            unread: false, needsYouCount: 0, lastActivityAt: 10, agents: [agentWithAddress]
+            unread: false, needsYouCount: 0, lastActivityAt: 1_700_000_100,
+            agents: [agentPaneOnly, agentWithAddress]
         )
-        let termAction = NotchOrcaSupport.jumpAction(for: withTerminal)
-        suite.expect(termAction == .terminalSwitch(handle: "orca_session_id:abc-123")
-                     && NotchOrcaSupport.cliArguments(for: termAction) == ["terminal", "switch", "--terminal", "orca_session_id:abc-123"],
-                     "session address prefers terminal switch")
+
+        suite.expect(multiAgentWorkspace.sortedAgents.map(\.id) == ["a1", "a2"],
+                     "multi-agent workspace sorts working sub-sessions ahead of done sub-sessions")
+
+        let workspaceAction = NotchOrcaSupport.jumpAction(for: multiAgentWorkspace)
+        suite.expect(workspaceAction == .terminalSwitch(handle: "orca_session_id:abc-123")
+                     && NotchOrcaSupport.cliArguments(for: workspaceAction) == ["terminal", "switch", "--terminal", "orca_session_id:abc-123"],
+                     "workspace jump uses primary session address")
+
+        let secondAgentAction = NotchOrcaSupport.jumpAction(for: agentPaneOnly, in: multiAgentWorkspace)
+        suite.expect(secondAgentAction == .terminalSwitch(handle: "structured-agent-session-pane-only")
+                     && NotchOrcaSupport.cliArguments(for: secondAgentAction) == ["terminal", "switch", "--terminal", "structured-agent-session-pane-only"],
+                     "sub-session jump uses that sub-session's own paneKey fallback handle")
 
         let agentSessionOnly = NotchOrcaAgent(
-            id: "a2", state: "done", agentType: "claude", prompt: nil, taskTitle: nil,
+            id: "a3", state: "done", agentType: "claude", prompt: nil, taskTitle: nil,
             displayName: nil, conversationName: nil, toolName: nil, lastAssistantMessage: nil,
             address: nil, orcaSessionId: "def-456",
             activityStatus: nil, activityUnread: false, activityTitle: nil, updatedAt: 10
@@ -226,7 +351,7 @@ enum NotchOrcaTests {
             repo: "Bots", branch: nil, bot: "Bot", status: "done", sidebarStatus: nil,
             unread: false, needsYouCount: 0, lastActivityAt: 10, agents: [agentSessionOnly]
         )
-        let sessionAction = NotchOrcaSupport.jumpAction(for: withSessionOnly)
+        let sessionAction = NotchOrcaSupport.jumpAction(for: agentSessionOnly, in: withSessionOnly)
         suite.expect(sessionAction == .terminalSwitch(handle: "orca_session_id:def-456"),
                      "bare orcaSessionId is normalized with orca_session_id: prefix")
 
@@ -248,6 +373,41 @@ enum NotchOrcaTests {
         let folderAction = NotchOrcaSupport.jumpAction(for: folderNoAgents)
         suite.expect(folderAction == .openAppOnly && NotchOrcaSupport.cliArguments(for: folderAction).isEmpty,
                      "folder-workspace without agent handle only activates Orca app")
+    }
+
+    private static func compactStripAndWidthContracts(_ suite: TestSuite) {
+        let now = Date(timeIntervalSince1970: 1_700_005_000)
+        suite.expect(NotchOrcaSupport.formatCompactElapsed(since: now.timeIntervalSince1970 - 30, now: now) == "<1m"
+                     && NotchOrcaSupport.formatCompactElapsed(since: now.timeIntervalSince1970 - 240, now: now) == "4m"
+                     && NotchOrcaSupport.formatCompactElapsed(since: now.timeIntervalSince1970 - 4320, now: now) == "1h 12m",
+                     "compact strip elapsed text formats cleanly for seconds, minutes, and hours")
+
+        let capsuleGeometry = NotchGeometry(
+            screen: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            safeAreaTop: 0,
+            cameraWidth: 0,
+            layout: .compact,
+            menuBarHeight: 24,
+            compactSideRoom: 180,
+            silhouette: .capsule
+        )
+        let shortSurface = NotchCapsuleLayout.orcaSurface(reading: "2", geometry: capsuleGeometry)
+        let timedSurface = NotchCapsuleLayout.orcaSurface(reading: "2 · 1h 12m", geometry: capsuleGeometry)
+        suite.expect(timedSurface.width > shortSurface.width,
+                     "orcaSurface expands width to fit compact working duration without truncation")
+
+        let notchedGeometry = NotchGeometry(
+            screen: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            safeAreaTop: 38,
+            cameraWidth: 200,
+            layout: .compact,
+            menuBarHeight: 38,
+            compactSideRoom: 180
+        )
+        let compactGeom = notchedGeometry.compactOrcaGeometry(wing: 120)
+        suite.expect(compactGeom.compactActivityWingWidth >= 110
+                     && NotchOrcaSupport.stripWingRange.upperBound >= 120,
+                     "compactOrcaGeometry accommodates wider timed strip wings")
     }
 
     private static func cliPathContracts(_ suite: TestSuite) {
