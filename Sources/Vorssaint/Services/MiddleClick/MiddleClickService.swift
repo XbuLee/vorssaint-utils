@@ -107,11 +107,16 @@ final class MiddleClickService: ObservableObject {
             && defaults.bool(forKey: DefaultsKey.middleClickEnabled)
         let tap = enabled ? Defaults.sanitizedMiddleClickTapFingers(
             defaults.integer(forKey: DefaultsKey.middleClickTapFingers)) : 0
+        let radialProfiles = RadialMenuSupport.decodeProfiles(
+            defaults.data(forKey: DefaultsKey.radialMenuProfiles),
+            defaults: defaults
+        )
         let radialMenuTap = MiddleClickSupport.radialMenuTapFingers(
             radialMenuWantsTap: AppFeature.radialMenu.isAvailable
                 && defaults.bool(forKey: DefaultsKey.radialMenuEnabled)
-                && RadialMenuSupport.decodeProfiles(defaults.data(forKey: DefaultsKey.radialMenuProfiles),
-                                                    defaults: defaults).contains(where: \.trackpadTap),
+                && radialProfiles.contains {
+                    RadialMenuAppRouting.effectiveTrackpadTap(for: $0, in: radialProfiles)
+                },
             middleClickTapFingers: tap)
         tapStateLock.withLock { middleClickOn = enabled }
         stateLock.lock()

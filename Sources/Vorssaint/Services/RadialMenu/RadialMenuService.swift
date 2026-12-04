@@ -3,6 +3,7 @@
 
 import AppKit
 import Carbon.HIToolbox
+import os
 import SwiftUI
 
 /// The radial menu: a wheel of user-configured actions summoned by a global
@@ -56,7 +57,11 @@ final class RadialMenuService: ObservableObject {
     /// instead of blinking out.
     @Published private(set) var visible = false
 
-    private var hotkeys: [UUID: QuickToolHotkey] = [:]
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "vorssaint",
+                                    category: "RadialMenu")
+
+    private var hotkeys: [String: QuickToolHotkey] = [:]
+    private var cachedProfiles: [RadialMenuProfile] = []
     private var panel: NSPanel?
     private var wheelCenter: CGPoint = .zero
     private var openPointerLocation: CGPoint = .zero
@@ -111,23 +116,23 @@ final class RadialMenuService: ObservableObject {
             defaults.data(forKey: DefaultsKey.radialMenuProfiles),
             defaults: defaults
         )
+        cachedProfiles = profiles
 
         for hotkey in hotkeys.values { hotkey.unregister() }
         hotkeys.removeAll()
 
+        let uniqueShortcuts = RadialMenuAppRouting.uniqueShortcuts(in: profiles)
         var anyFailed = false
-        for (index, profile) in profiles.enumerated() {
-            guard !profile.shortcut.isEmpty,
-                  let shortcut = GlobalShortcut(storageValue: profile.shortcut) else { continue }
+        for (index, shortcut) in uniqueShortcuts.enumerated() {
             let hotkey = QuickToolHotkey(id: 1700 + UInt32(index))
-            hotkey.onPress = { [weak self] in self?.hotkeyPressed(for: profile) }
-            // Wheels keep their combinations inside the profile list, so a
-            // claim is named by the profile it belongs to.
+            hotkey.onPress = { [weak self] in self?.hotkeyPressed(for: shortcut) }
+            // Register once per unique effective shortcut; runtime routing
+            // picks the matching app-specific wheel or general fallback.
             let registered = hotkey.sync(
                 enabled: true, shortcut: shortcut,
-                storageKey: "\(DefaultsKey.radialMenuProfiles).\(profile.id.uuidString)")
+                storageKey: "\(DefaultsKey.radialMenuProfiles).\(shortcut.storageValue)")
             if !registered { anyFailed = true }
-            hotkeys[profile.id] = hotkey
+            hotkeys[shortcut.storageValue] = hotkey
         }
         registrationFailed = anyFailed
 
@@ -140,6 +145,7 @@ final class RadialMenuService: ObservableObject {
     func suspend() {
         for hotkey in hotkeys.values { hotkey.unregister() }
         hotkeys.removeAll()
+        cachedProfiles.removeAll()
         tearDownMouseTap()
         endSession()
         panel = nil
@@ -161,7 +167,7 @@ final class RadialMenuService: ObservableObject {
         // hand: this only needs to know whether any wheel is bound to a button,
         // and the full decode pays for every item and icon to answer it.
         let hasAnyButton = profiles.map { list in
-            list.contains { RadialMenuMouseTrigger.sanitized($0.mouseButton).buttonNumber != nil }
+            list.contains { RadialMenuAppRouting.effectiveMouseButton(for: $0, in: list) != nil }
         } ?? !RadialMenuSupport.claimedMouseButtons(
             defaults.data(forKey: DefaultsKey.radialMenuProfiles),
             defaults: defaults
@@ -284,15 +290,17 @@ final class RadialMenuService: ObservableObject {
                     defaults.data(forKey: DefaultsKey.radialMenuProfiles),
                     defaults: defaults
                 )
+                let frontmost = RadialMenuAppRouting.frontmostBundleIdentifier()
                 // The guard above already claimed the click, and the release
-                // will be swallowed to match it. A profile the full decode
-                // drops but the cheap read keeps (a corrupt blob) therefore
-                // opens no wheel and still costs the app under the pointer
-                // nothing: never one half of a click.
-                if let matchingProfile = profiles.first(where: {
-                    RadialMenuMouseTrigger.sanitized($0.mouseButton).buttonNumber == button
-                }) {
-                    beginSession(for: matchingProfile, hold: false, heldButton: button)
+                // will be swallowed to match it so both halves of a click stay
+                // paired even when no app-specific wheel matches.
+                if let match = RadialMenuAppRouting.resolveForMouseButton(
+                    button, in: profiles, frontmostBundleID: frontmost
+                ) {
+                    logRouteMatch(trigger: "mouseButton(\(button))", match: match)
+                    beginSession(for: match.profile, hold: false, heldButton: button)
+                } else {
+                    Self.log.debug("RadialMenu route [mouseButton(\(button))] -> no matching profile for frontmost=\(frontmost ?? "nil", privacy: .public)")
                 }
             } else if !holdPhase {
                 endSession()
@@ -307,7 +315,25 @@ final class RadialMenuService: ObservableObject {
 
     // MARK: - Session
 
-    private func hotkeyPressed(for profile: RadialMenuProfile) {
+    private func logRouteMatch(trigger: String, match: RadialMenuRouteMatch) {
+        switch match {
+        case .appSpecific(let profile, let bundleID):
+            Self.log.debug("RadialMenu route [\(trigger, privacy: .public)] -> app-specific '\(profile.name, privacy: .public)' (id=\(profile.id.uuidString, privacy: .public)) matched frontmost=\(bundleID, privacy: .public)")
+        case .generalFallback(let profile, let frontmost):
+            Self.log.debug("RadialMenu route [\(trigger, privacy: .public)] -> general fallback '\(profile.name, privacy: .public)' (id=\(profile.id.uuidString, privacy: .public)) for frontmost=\(frontmost ?? "nil", privacy: .public)")
+        }
+    }
+
+    private func hotkeyPressed(for shortcut: GlobalShortcut) {
+        let frontmost = RadialMenuAppRouting.frontmostBundleIdentifier()
+        guard let match = RadialMenuAppRouting.resolveForShortcut(
+            shortcut, in: cachedProfiles, frontmostBundleID: frontmost
+        ) else {
+            Self.log.debug("RadialMenu route [shortcut(\(shortcut.storageValue, privacy: .public))] -> no matching profile for frontmost=\(frontmost ?? "nil", privacy: .public)")
+            return
+        }
+        logRouteMatch(trigger: "shortcut(\(shortcut.storageValue))", match: match)
+        let profile = match.profile
         // Carbon hot keys never autorepeat, so a press during a session is
         // always the user asking to close, even with the modifiers still
         // held from the summoning chord.
@@ -318,7 +344,7 @@ final class RadialMenuService: ObservableObject {
             }
             endSession()
         }
-        beginSession(for: profile, hold: true)
+        beginSession(for: profile, hold: true, triggerShortcut: shortcut)
     }
 
     /// A four-finger tap: opens the wheel that claims it as a sticky session,
@@ -326,10 +352,19 @@ final class RadialMenuService: ObservableObject {
     func toggleFromTrackpad() {
         let defaults = UserDefaults.standard
         guard AppFeature.radialMenu.isAvailable,
-              defaults.bool(forKey: DefaultsKey.radialMenuEnabled),
-              let profile = RadialMenuSupport.decodeProfiles(
-                  defaults.data(forKey: DefaultsKey.radialMenuProfiles), defaults: defaults
-              ).first(where: \.trackpadTap) else { return }
+              defaults.bool(forKey: DefaultsKey.radialMenuEnabled) else { return }
+        let profiles = RadialMenuSupport.decodeProfiles(
+            defaults.data(forKey: DefaultsKey.radialMenuProfiles), defaults: defaults
+        )
+        let frontmost = RadialMenuAppRouting.frontmostBundleIdentifier()
+        guard let match = RadialMenuAppRouting.resolveForTrackpadTap(
+            in: profiles, frontmostBundleID: frontmost
+        ) else {
+            Self.log.debug("RadialMenu route [trackpadTap] -> no matching profile for frontmost=\(frontmost ?? "nil", privacy: .public)")
+            return
+        }
+        logRouteMatch(trigger: "trackpadTap", match: match)
+        let profile = match.profile
         if sessionActive {
             let sameWheel = activeProfile?.id == profile.id
             endSession()
@@ -351,7 +386,9 @@ final class RadialMenuService: ObservableObject {
         beginSession(for: targetProfile, hold: false)
     }
 
-    private func beginSession(for profile: RadialMenuProfile, hold: Bool, heldButton: Int64? = nil) {
+    private func beginSession(for profile: RadialMenuProfile, hold: Bool,
+                              heldButton: Int64? = nil,
+                              triggerShortcut: GlobalShortcut? = nil) {
         let defaults = UserDefaults.standard
         let items = availableItems(profile.items)
         guard !items.isEmpty else {
@@ -373,7 +410,7 @@ final class RadialMenuService: ObservableObject {
             nowPlayingState = .nothingPlaying
         }
 
-        let shortcut = GlobalShortcut(storageValue: profile.shortcut) ?? .radialMenuDefault
+        let shortcut = triggerShortcut ?? GlobalShortcut(storageValue: profile.shortcut) ?? .radialMenuDefault
         let activationMode = RadialMenuActivationMode.sanitized(
             defaults.string(forKey: DefaultsKey.radialMenuActivationMode))
         let startsHeld = activationMode.startsHeld(

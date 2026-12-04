@@ -156,6 +156,7 @@ struct MetricsTests {
             ("shortcut-clearing", { ShortcutClearingTests.run(suite) }),
             ("utilities", {
                 UtilitiesFeatureTests.run(suite)
+                RadialMenuAppRoutingTests.run(suite)
                 TextSnippetExpansionTests.run(suite)
                 QuickTogglesAlertTests.run(suite)
                 QuickTogglesQuitAllTests.run(suite)

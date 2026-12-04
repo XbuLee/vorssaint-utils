@@ -79,16 +79,21 @@ struct RadialMenuProfile: Codable, Identifiable, Equatable {
     /// nil for a wheel whose origin is not known.
     var preset: String?
     /// A four-finger tap on the trackpad opens this wheel. Settings keeps it
-    /// on one profile at most; the first one wins otherwise.
+    /// on one profile per overlapping scope; the first one wins otherwise.
     var trackpadTap = false
+    /// Empty means a general wheel that applies to all apps (and serves as the
+    /// fallback). Non-empty restricts this wheel to the listed app bundle IDs.
+    var appBundleIDs: [String] = []
+    /// For app-specific wheels, true reuses the first general wheel's shortcut,
+    /// mouse button and trackpad tap triggers; false uses this wheel's own.
+    var inheritsGeneralTrigger: Bool = true
 
     func displayName(_ text: RadialMenuFeatureStrings) -> String {
         name.isEmpty ? text.presetGeneral : name
     }
 
-    /// The copy Duplicate adds. The shortcut, the mouse button and the
-    /// trackpad tap each open one wheel, so the copy starts without them and
-    /// leaves the original's.
+    /// The copy Duplicate adds. The shortcut, mouse button, trackpad tap and
+    /// app scope start clean so the copy never collides with the original.
     func duplicate(named name: String) -> RadialMenuProfile {
         var copy = self
         copy.id = UUID()
@@ -96,13 +101,16 @@ struct RadialMenuProfile: Codable, Identifiable, Equatable {
         copy.shortcut = ""
         copy.mouseButton = RadialMenuMouseTrigger.off.rawValue
         copy.trackpadTap = false
+        copy.appBundleIDs = []
+        copy.inheritsGeneralTrigger = true
         return copy
     }
 }
 
 extension RadialMenuProfile {
     private enum CodingKeys: String, CodingKey {
-        case id, name, color, shortcut, mouseButton, items, preset, trackpadTap
+        case id, name, color, shortcut, mouseButton, items, preset, trackpadTap,
+             appBundleIDs, inheritsGeneralTrigger
     }
 
     init(from decoder: Decoder) throws {
@@ -115,7 +123,10 @@ extension RadialMenuProfile {
                   items: try container.decodeIfPresent([FailableRadialMenuItem].self, forKey: .items)?
                       .compactMap(\.value) ?? [],
                   preset: try container.decodeIfPresent(String.self, forKey: .preset),
-                  trackpadTap: try container.decodeIfPresent(Bool.self, forKey: .trackpadTap) ?? false)
+                  trackpadTap: try container.decodeIfPresent(Bool.self, forKey: .trackpadTap) ?? false,
+                  appBundleIDs: RadialMenuAppRouting.normalizedBundleIDs(
+                      try container.decodeIfPresent([String].self, forKey: .appBundleIDs) ?? []),
+                  inheritsGeneralTrigger: try container.decodeIfPresent(Bool.self, forKey: .inheritsGeneralTrigger) ?? true)
     }
 }
 
@@ -133,13 +144,24 @@ private struct FailableRadialMenuProfile: Decodable {
 private struct RadialMenuProfileTriggers: Decodable {
     let mouseButton: String?
     let trackpadTap: Bool
+    let appBundleIDs: [String]
+    let inheritsGeneralTrigger: Bool
 
-    private enum CodingKeys: String, CodingKey { case mouseButton, trackpadTap }
+    private enum CodingKeys: String, CodingKey {
+        case mouseButton, trackpadTap, appBundleIDs, inheritsGeneralTrigger
+    }
 
     init(from decoder: Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         mouseButton = (try? container?.decodeIfPresent(String.self, forKey: .mouseButton)) ?? nil
         trackpadTap = (try? container?.decodeIfPresent(Bool.self, forKey: .trackpadTap)) ?? false
+        appBundleIDs = RadialMenuAppRouting.normalizedBundleIDs(
+            (try? container?.decodeIfPresent([String].self, forKey: .appBundleIDs)) ?? [])
+        inheritsGeneralTrigger = (try? container?.decodeIfPresent(Bool.self, forKey: .inheritsGeneralTrigger)) ?? true
+    }
+
+    var usesOwnTrigger: Bool {
+        appBundleIDs.isEmpty || !inheritsGeneralTrigger
     }
 }
 
@@ -814,8 +836,8 @@ enum RadialMenuSupport {
     /// Accessibility permission.
     static func needsAccessibility(_ profiles: [RadialMenuProfile]) -> Bool {
         profiles.contains { profile in
-            RadialMenuMouseTrigger.sanitized(profile.mouseButton) != .off
-                || profile.trackpadTap
+            RadialMenuAppRouting.effectiveMouseButton(for: profile, in: profiles) != nil
+                || RadialMenuAppRouting.effectiveTrackpadTap(for: profile, in: profiles)
                 || needsAccessibility(profile.items)
         }
     }
@@ -829,19 +851,47 @@ enum RadialMenuSupport {
             || profile.trackpadTap
     }
 
-    /// Gives one wheel a mouse button. A button only ever opens the first
-    /// wheel that has it, so claiming it here releases it from the others,
-    /// the way the trackpad tap moves.
+    /// Context-aware version of `hasTrigger` that accounts for app-specific
+    /// wheels inheriting the general wheel's triggers.
+    static func hasTrigger(_ profile: RadialMenuProfile, in profiles: [RadialMenuProfile]) -> Bool {
+        RadialMenuAppRouting.hasEffectiveTrigger(profile, in: profiles)
+    }
+
+    /// Gives one wheel a mouse button, releasing it from other wheels whose
+    /// app scope overlaps with the target wheel.
     static func assigning(mouseButton raw: String, to profileID: UUID,
                           in profiles: [RadialMenuProfile]) -> [RadialMenuProfile] {
         let button = RadialMenuMouseTrigger.sanitized(raw).buttonNumber
+        let target = profiles.first { $0.id == profileID }
         return profiles.map { profile in
             var profile = profile
             if profile.id == profileID {
                 profile.mouseButton = raw
             } else if let button,
+                      let target,
+                      !RadialMenuAppRouting.usesInheritedTrigger(profile),
+                      RadialMenuAppRouting.scopesOverlap(target, profile),
                       RadialMenuMouseTrigger.sanitized(profile.mouseButton).buttonNumber == button {
                 profile.mouseButton = RadialMenuMouseTrigger.off.rawValue
+            }
+            return profile
+        }
+    }
+
+    /// Gives one wheel the four-finger trackpad tap, releasing it from other
+    /// wheels whose app scope overlaps with the target wheel.
+    static func assigning(trackpadTap enabled: Bool, to profileID: UUID,
+                          in profiles: [RadialMenuProfile]) -> [RadialMenuProfile] {
+        let target = profiles.first { $0.id == profileID }
+        return profiles.map { profile in
+            var profile = profile
+            if profile.id == profileID {
+                profile.trackpadTap = enabled
+            } else if enabled,
+                      let target,
+                      !RadialMenuAppRouting.usesInheritedTrigger(profile),
+                      RadialMenuAppRouting.scopesOverlap(target, profile) {
+                profile.trackpadTap = false
             }
             return profile
         }
@@ -857,7 +907,14 @@ enum RadialMenuSupport {
     /// profile yet.
     static func claimedMouseButtons(_ data: Data?, defaults: UserDefaults = .standard) -> [Int64] {
         if let data, let decoded = try? JSONDecoder().decode([RadialMenuProfileTriggers].self, from: data) {
-            return decoded.compactMap { RadialMenuMouseTrigger.sanitized($0.mouseButton).buttonNumber }
+            var seen = Set<Int64>()
+            var result: [Int64] = []
+            for trigger in decoded where trigger.usesOwnTrigger {
+                guard let button = RadialMenuMouseTrigger.sanitized(trigger.mouseButton).buttonNumber,
+                      seen.insert(button).inserted else { continue }
+                result.append(button)
+            }
+            return result
         }
         let legacy = RadialMenuMouseTrigger.sanitized(
             defaults.string(forKey: DefaultsKey.radialMenuMouseButton))
@@ -871,7 +928,8 @@ enum RadialMenuSupport {
     static func opensFromMouseOrTrackpad(_ data: Data?, defaults: UserDefaults = .standard) -> Bool {
         if let data, let decoded = try? JSONDecoder().decode([RadialMenuProfileTriggers].self, from: data) {
             return decoded.contains {
-                RadialMenuMouseTrigger.sanitized($0.mouseButton) != .off || $0.trackpadTap
+                $0.usesOwnTrigger
+                    && (RadialMenuMouseTrigger.sanitized($0.mouseButton) != .off || $0.trackpadTap)
             }
         }
         return RadialMenuMouseTrigger.sanitized(
@@ -917,15 +975,21 @@ enum RadialMenuSupport {
     /// registers them. Before any profile is saved that is the shortcut the
     /// first wheel migrates from, and a wheel without one claims nothing.
     static func profileShortcuts(defaults: UserDefaults = .standard) -> [GlobalShortcut] {
-        decodeProfiles(defaults.data(forKey: DefaultsKey.radialMenuProfiles), defaults: defaults)
-            .compactMap { GlobalShortcut(storageValue: $0.shortcut) }
+        let profiles = decodeProfiles(defaults.data(forKey: DefaultsKey.radialMenuProfiles), defaults: defaults)
+        return RadialMenuAppRouting.uniqueShortcuts(in: profiles)
     }
 
-    /// The other wheel that already opens on a combination. Two wheels on one
-    /// combination would leave one of them dead, so Settings refuses the second.
+    /// Another wheel whose app scope overlaps with `profileID` and already
+    /// opens on `shortcut`. Non-overlapping wheels may safely share a trigger.
     static func profile(using shortcut: GlobalShortcut, in profiles: [RadialMenuProfile],
                         excluding profileID: UUID) -> RadialMenuProfile? {
-        profiles.first { $0.id != profileID && GlobalShortcut(storageValue: $0.shortcut) == shortcut }
+        if let target = profiles.first(where: { $0.id == profileID }) {
+            return RadialMenuAppRouting.conflictingProfile(using: shortcut, for: target, in: profiles)
+        }
+        return profiles.first {
+            $0.id != profileID
+                && RadialMenuAppRouting.effectiveShortcut(for: $0, in: profiles) == shortcut
+        }
     }
 
     static func encodeProfiles(_ profiles: [RadialMenuProfile]) -> Data? {
@@ -934,22 +998,27 @@ enum RadialMenuSupport {
 
     static func sanitizedProfiles(_ profiles: [RadialMenuProfile]) -> [RadialMenuProfile] {
         var seenIDs = Set<UUID>()
-        var seenButtons = Set<Int64>()
         var result: [RadialMenuProfile] = []
         for var profile in profiles {
             guard seenIDs.insert(profile.id).inserted else { continue }
             profile.name = String(profile.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
             profile.items = sanitized(profile.items)
+            profile.appBundleIDs = RadialMenuAppRouting.normalizedBundleIDs(profile.appBundleIDs)
             profile.shortcut = profile.shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
             if !profile.shortcut.isEmpty && GlobalShortcut(storageValue: profile.shortcut) == nil {
                 profile.shortcut = ""
             }
             profile.mouseButton = RadialMenuMouseTrigger.sanitized(profile.mouseButton).rawValue
-            // A button opens only the first wheel that has it, so a later
-            // wheel saved with the same one (Duplicate used to keep it) reads
-            // as off, which is what it always was.
-            if let button = RadialMenuMouseTrigger.sanitized(profile.mouseButton).buttonNumber,
-               !seenButtons.insert(button).inserted {
+            // Within an overlapping scope, a button opens only the first wheel
+            // that has it, so a later overlapping wheel saved with the same one
+            // reads as off. Non-overlapping wheels may safely share a button.
+            if !RadialMenuAppRouting.usesInheritedTrigger(profile),
+               let button = RadialMenuMouseTrigger.sanitized(profile.mouseButton).buttonNumber,
+               result.contains(where: { earlier in
+                   !RadialMenuAppRouting.usesInheritedTrigger(earlier)
+                       && RadialMenuMouseTrigger.sanitized(earlier.mouseButton).buttonNumber == button
+                       && RadialMenuAppRouting.scopesOverlap(earlier, profile)
+               }) {
                 profile.mouseButton = RadialMenuMouseTrigger.off.rawValue
             }
             result.append(profile)

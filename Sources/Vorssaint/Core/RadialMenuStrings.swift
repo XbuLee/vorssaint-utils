@@ -106,6 +106,16 @@ struct RadialMenuFeatureStrings {
     let trackpadTapLabel: String
     let trackpadTapConflict: String
     let profileNoTrigger: String
+    let scopeLabel: String
+    let scopeAllApps: String
+    let scopeSpecificApps: String
+    let scopeAddAppButton: String
+    let scopeRemoveAppLabel: String
+    let scopeAppsEmpty: String
+    let scopeBadgeGeneral: String
+    let scopeBadgeAppsFormat: String
+    let inheritGeneralTriggerLabel: String
+    let inheritGeneralTriggerCaption: String
 }
 
 extension FeatureStrings {
@@ -233,7 +243,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Hide list",
         trackpadTapLabel: "Open with a four-finger tap",
         trackpadTapConflict: "Middle click already uses the four-finger tap, so the tap does not open this wheel.",
-        profileNoTrigger: "Picking a profile here only edits it. Give this one a shortcut, a mouse button or the four-finger tap below to open it."
+        profileNoTrigger: "Picking a profile here only edits it. Give this one a shortcut, a mouse button or the four-finger tap below to open it.",
+        scopeLabel: "Applies to",
+        scopeAllApps: "All apps",
+        scopeSpecificApps: "Specific apps",
+        scopeAddAppButton: "Add app…",
+        scopeRemoveAppLabel: "Remove app",
+        scopeAppsEmpty: "Add at least one app to switch to this wheel automatically.",
+        scopeBadgeGeneral: "All apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Follow general wheel trigger",
+        inheritGeneralTriggerCaption: "Uses the general wheel’s shortcut, mouse button and four-finger tap."
     )
 
     static let ptBR = RadialMenuFeatureStrings(
@@ -338,7 +358,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Ocultar lista",
         trackpadTapLabel: "Abrir com um toque de quatro dedos",
         trackpadTapConflict: "O botão do meio já usa o toque de quatro dedos, então o toque não abre esta roda.",
-        profileNoTrigger: "Escolher um perfil aqui serve só para editá-lo. Para abrir este perfil, dê a ele um atalho, um botão do mouse ou o toque de quatro dedos abaixo."
+        profileNoTrigger: "Escolher um perfil aqui serve só para editá-lo. Para abrir este perfil, dê a ele um atalho, um botão do mouse ou o toque de quatro dedos abaixo.",
+        scopeLabel: "Aplica-se a",
+        scopeAllApps: "Todos os apps",
+        scopeSpecificApps: "Apps específicos",
+        scopeAddAppButton: "Adicionar app…",
+        scopeRemoveAppLabel: "Remover app",
+        scopeAppsEmpty: "Adicione pelo menos um app para alternar para esta roda automaticamente.",
+        scopeBadgeGeneral: "Todos os apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Seguir gatilho da roda geral",
+        inheritGeneralTriggerCaption: "Usa o atalho, o botão do mouse e o toque de quatro dedos da roda geral."
     )
 
     static let tr = RadialMenuFeatureStrings(
@@ -443,7 +473,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Listeyi gizle",
         trackpadTapLabel: "Dört parmakla dokunarak aç",
         trackpadTapConflict: "Dört parmakla dokunma zaten orta tıklamaya ayrılmış, bu yüzden dokunma bu çarkı açmaz.",
-        profileNoTrigger: "Burada bir profil seçmek yalnızca onu düzenlemenizi sağlar. Açmak için bu profile aşağıdan bir kısayol, bir fare düğmesi veya dört parmakla dokunma verin."
+        profileNoTrigger: "Burada bir profil seçmek yalnızca onu düzenlemenizi sağlar. Açmak için bu profile aşağıdan bir kısayol, bir fare düğmesi veya dört parmakla dokunma verin.",
+        scopeLabel: "Uygulama kapsamı",
+        scopeAllApps: "Tüm uygulamalar",
+        scopeSpecificApps: "Belirli uygulamalar",
+        scopeAddAppButton: "Uygulama ekle…",
+        scopeRemoveAppLabel: "Uygulamayı kaldır",
+        scopeAppsEmpty: "Bu çarka otomatik geçmek için en az bir uygulama ekleyin.",
+        scopeBadgeGeneral: "Tüm uygulamalar",
+        scopeBadgeAppsFormat: "%d uygulama",
+        inheritGeneralTriggerLabel: "Genel çark tetikleyicisini kullan",
+        inheritGeneralTriggerCaption: "Genel çarkın kısayolunu, fare düğmesini ve dört parmakla dokunmasını kullanır."
     )
 
     static let ru = RadialMenuFeatureStrings(
@@ -548,7 +588,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Скрыть список",
         trackpadTapLabel: "Открывать касанием четырьмя пальцами",
         trackpadTapConflict: "Касание четырьмя пальцами уже занято средней кнопкой, поэтому оно не открывает это колесо.",
-        profileNoTrigger: "Выбор профиля здесь только открывает его для правки. Чтобы этот профиль открывался, задайте ему ниже сочетание клавиш, кнопку мыши или касание четырьмя пальцами."
+        profileNoTrigger: "Выбор профиля здесь только открывает его для правки. Чтобы этот профиль открывался, задайте ему ниже сочетание клавиш, кнопку мыши или касание четырьмя пальцами.",
+        scopeLabel: "Область действия",
+        scopeAllApps: "Все приложения",
+        scopeSpecificApps: "Выбранные приложения",
+        scopeAddAppButton: "Добавить приложение…",
+        scopeRemoveAppLabel: "Удалить приложение",
+        scopeAppsEmpty: "Добавьте хотя бы одно приложение для автоматического переключения.",
+        scopeBadgeGeneral: "Все приложения",
+        scopeBadgeAppsFormat: "%d прил.",
+        inheritGeneralTriggerLabel: "Использовать триггер общего колеса",
+        inheritGeneralTriggerCaption: "Повторяет сочетание клавиш, кнопку мыши и касание четырьмя пальцами общего колеса."
     )
 
     static let es = RadialMenuFeatureStrings(
@@ -653,7 +703,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Ocultar lista",
         trackpadTapLabel: "Abrir con un toque de cuatro dedos",
         trackpadTapConflict: "El clic central ya usa el toque de cuatro dedos, así que el toque no abre esta rueda.",
-        profileNoTrigger: "Elegir un perfil aquí solo sirve para editarlo. Dale a este un atajo, un botón del ratón o el toque de cuatro dedos de abajo para abrirlo."
+        profileNoTrigger: "Elegir un perfil aquí solo sirve para editarlo. Dale a este un atajo, un botón del ratón o el toque de cuatro dedos de abajo para abrirlo.",
+        scopeLabel: "Se aplica a",
+        scopeAllApps: "Todas las apps",
+        scopeSpecificApps: "Apps específicas",
+        scopeAddAppButton: "Añadir app…",
+        scopeRemoveAppLabel: "Quitar app",
+        scopeAppsEmpty: "Añade al menos una app para cambiar a esta rueda automáticamente.",
+        scopeBadgeGeneral: "Todas las apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Seguir el activador de la rueda general",
+        inheritGeneralTriggerCaption: "Usa el atajo, el botón del ratón y el toque de cuatro dedos de la rueda general."
     )
 
     static let sk = RadialMenuFeatureStrings(
@@ -758,7 +818,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Skryť zoznam",
         trackpadTapLabel: "Otvoriť ťuknutím štyrmi prstami",
         trackpadTapConflict: "Stredné kliknutie už používa ťuknutie štyrmi prstami, takže toto ťuknutie koleso neotvorí.",
-        profileNoTrigger: "Tu iba vyberáte profil, ktorý upravujete. Aby sa tento profil otváral, priraďte mu nižšie skratku, tlačidlo myši alebo ťuknutie štyrmi prstami."
+        profileNoTrigger: "Tu iba vyberáte profil, ktorý upravujete. Aby sa tento profil otváral, priraďte mu nižšie skratku, tlačidlo myši alebo ťuknutie štyrmi prstami.",
+        scopeLabel: "Platí pre",
+        scopeAllApps: "Všetky aplikácie",
+        scopeSpecificApps: "Vybrané aplikácie",
+        scopeAddAppButton: "Pridať aplikáciu…",
+        scopeRemoveAppLabel: "Odstrániť aplikáciu",
+        scopeAppsEmpty: "Pridajte aspoň jednu aplikáciu na automatické prepínanie.",
+        scopeBadgeGeneral: "Všetky aplikácie",
+        scopeBadgeAppsFormat: "%d aplikácií",
+        inheritGeneralTriggerLabel: "Použiť spúšťač všeobecného kolesa",
+        inheritGeneralTriggerCaption: "Používa skratku, tlačidlo myši a ťuknutie štyrmi prstami zo všeobecného kolesa."
     )
 
     static let de = RadialMenuFeatureStrings(
@@ -863,7 +933,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Liste ausblenden",
         trackpadTapLabel: "Mit Vier-Finger-Tippen öffnen",
         trackpadTapConflict: "Der Mittelklick nutzt bereits das Vier-Finger-Tippen, daher öffnet das Tippen dieses Rad nicht.",
-        profileNoTrigger: "Hier wählst du nur das Profil aus, das du bearbeitest. Damit es sich öffnet, gib ihm unten einen Kurzbefehl, eine Maustaste oder das Vier-Finger-Tippen."
+        profileNoTrigger: "Hier wählst du nur das Profil aus, das du bearbeitest. Damit es sich öffnet, gib ihm unten einen Kurzbefehl, eine Maustaste oder das Vier-Finger-Tippen.",
+        scopeLabel: "Gilt für",
+        scopeAllApps: "Alle Apps",
+        scopeSpecificApps: "Bestimmte Apps",
+        scopeAddAppButton: "App hinzufügen…",
+        scopeRemoveAppLabel: "App entfernen",
+        scopeAppsEmpty: "Füge mindestens eine App hinzu, um automatisch zu diesem Rad zu wechseln.",
+        scopeBadgeGeneral: "Alle Apps",
+        scopeBadgeAppsFormat: "%d Apps",
+        inheritGeneralTriggerLabel: "Auslöser des allgemeinen Rads übernehmen",
+        inheritGeneralTriggerCaption: "Nutzt Kurzbefehl, Maustaste und Vier-Finger-Tippen des allgemeinen Rads."
     )
 
     static let fr = RadialMenuFeatureStrings(
@@ -968,7 +1048,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Masquer la liste",
         trackpadTapLabel: "Ouvrir d’un toucher à quatre doigts",
         trackpadTapConflict: "Le clic du milieu utilise déjà le toucher à quatre doigts, donc ce toucher n’ouvre pas cette roue.",
-        profileNoTrigger: "Choisir un profil ici sert seulement à le modifier. Donnez à celui-ci un raccourci, un bouton de la souris ou le toucher à quatre doigts ci-dessous pour l’ouvrir."
+        profileNoTrigger: "Choisir un profil ici sert seulement à le modifier. Donnez à celui-ci un raccourci, un bouton de la souris ou le toucher à quatre doigts ci-dessous pour l’ouvrir.",
+        scopeLabel: "S’applique à",
+        scopeAllApps: "Toutes les apps",
+        scopeSpecificApps: "Apps spécifiques",
+        scopeAddAppButton: "Ajouter une app…",
+        scopeRemoveAppLabel: "Supprimer l’app",
+        scopeAppsEmpty: "Ajoutez au moins une app pour basculer automatiquement sur cette roue.",
+        scopeBadgeGeneral: "Toutes les apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Suivre le déclencheur de la roue générale",
+        inheritGeneralTriggerCaption: "Utilise le raccourci, le bouton de la souris et le toucher à quatre doigts de la roue générale."
     )
 
     static let it = RadialMenuFeatureStrings(
@@ -1073,7 +1163,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Nascondi elenco",
         trackpadTapLabel: "Apri con un tocco a quattro dita",
         trackpadTapConflict: "Il clic centrale usa già il tocco a quattro dita, quindi il tocco non apre questa ruota.",
-        profileNoTrigger: "Scegliere un profilo qui serve solo a modificarlo. Assegna a questo un’abbreviazione, un pulsante del mouse o il tocco a quattro dita qui sotto per aprirlo."
+        profileNoTrigger: "Scegliere un profilo qui serve solo a modificarlo. Assegna a questo un’abbreviazione, un pulsante del mouse o il tocco a quattro dita qui sotto per aprirlo.",
+        scopeLabel: "Si applica a",
+        scopeAllApps: "Tutte le app",
+        scopeSpecificApps: "App specifiche",
+        scopeAddAppButton: "Aggiungi app…",
+        scopeRemoveAppLabel: "Rimuovi app",
+        scopeAppsEmpty: "Aggiungi almeno un’app per passare automaticamente a questa ruota.",
+        scopeBadgeGeneral: "Tutte le app",
+        scopeBadgeAppsFormat: "%d app",
+        inheritGeneralTriggerLabel: "Segui l’attivatore della ruota generale",
+        inheritGeneralTriggerCaption: "Usa l’abbreviazione, il pulsante del mouse e il tocco a quattro dita della ruota generale."
     )
 
     static let ja = RadialMenuFeatureStrings(
@@ -1178,7 +1278,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "リストを非表示",
         trackpadTapLabel: "4本指のタップで開く",
         trackpadTapConflict: "4本指のタップは中クリックで使用中のため、このホイールは開きません。",
-        profileNoTrigger: "ここでプロファイルを選んでも編集するだけです。このプロファイルを開くには、下でショートカット、マウスボタン、または4本指のタップを設定してください。"
+        profileNoTrigger: "ここでプロファイルを選んでも編集するだけです。このプロファイルを開くには、下でショートカット、マウスボタン、または4本指のタップを設定してください。",
+        scopeLabel: "適用範囲",
+        scopeAllApps: "すべてのアプリ",
+        scopeSpecificApps: "指定したアプリ",
+        scopeAddAppButton: "アプリを追加…",
+        scopeRemoveAppLabel: "アプリを削除",
+        scopeAppsEmpty: "自動切り替えを有効にするにはアプリを1つ以上追加してください。",
+        scopeBadgeGeneral: "すべてのアプリ",
+        scopeBadgeAppsFormat: "%d個のアプリ",
+        inheritGeneralTriggerLabel: "一般ホイールのトリガーを使用",
+        inheritGeneralTriggerCaption: "一般ホイールのショートカット、マウスボタン、4本指のタップを共用します。"
     )
 
     static let ko = RadialMenuFeatureStrings(
@@ -1283,7 +1393,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "목록 숨기기",
         trackpadTapLabel: "네 손가락 탭으로 열기",
         trackpadTapConflict: "네 손가락 탭은 이미 가운데 클릭에 사용 중이므로 이 휠을 열지 않습니다.",
-        profileNoTrigger: "여기서 프로필을 고르면 편집만 됩니다. 이 프로필을 열려면 아래에서 단축키, 마우스 버튼 또는 네 손가락 탭을 지정하세요."
+        profileNoTrigger: "여기서 프로필을 고르면 편집만 됩니다. 이 프로필을 열려면 아래에서 단축키, 마우스 버튼 또는 네 손가락 탭을 지정하세요.",
+        scopeLabel: "적용 대상",
+        scopeAllApps: "모든 앱",
+        scopeSpecificApps: "지정된 앱",
+        scopeAddAppButton: "앱 추가…",
+        scopeRemoveAppLabel: "앱 제거",
+        scopeAppsEmpty: "자동 전환을 사용하려면 앱을 하나 이상 추가하세요.",
+        scopeBadgeGeneral: "모든 앱",
+        scopeBadgeAppsFormat: "앱 %d개",
+        inheritGeneralTriggerLabel: "일반 휠 트리거 따르기",
+        inheritGeneralTriggerCaption: "일반 휠의 단축키, 마우스 버튼 및 네 손가락 탭을 그대로 사용합니다."
     )
 
     static let zhHans = RadialMenuFeatureStrings(
@@ -1388,7 +1508,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "隐藏列表",
         trackpadTapLabel: "用四指轻点打开",
         trackpadTapConflict: "四指轻点已用于中键点按，因此不会打开这个转盘。",
-        profileNoTrigger: "在这里选择配置只是为了编辑它。要打开这个配置，请在下方为它设置快捷键、鼠标按钮或四指轻点。"
+        profileNoTrigger: "在这里选择配置只是为了编辑它。要打开这个配置，请在下方为它设置快捷键、鼠标按钮或四指轻点。",
+        scopeLabel: "生效范围",
+        scopeAllApps: "所有应用",
+        scopeSpecificApps: "仅指定应用",
+        scopeAddAppButton: "添加应用…",
+        scopeRemoveAppLabel: "移除应用",
+        scopeAppsEmpty: "请至少添加一个应用以启用自动切换。",
+        scopeBadgeGeneral: "通用",
+        scopeBadgeAppsFormat: "%d 个应用",
+        inheritGeneralTriggerLabel: "跟随通用盘触发",
+        inheritGeneralTriggerCaption: "自动复用通用盘的快捷键、鼠标按键和四指轻点。"
     )
 
     static let zhTW = RadialMenuFeatureStrings(
@@ -1493,7 +1623,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "隱藏列表",
         trackpadTapLabel: "用四指輕點打開",
         trackpadTapConflict: "四指輕點已用於中鍵點按，因此不會打開這個轉盤。",
-        profileNoTrigger: "在這裡選擇設定檔只是為了編輯它。若要打開這個設定檔，請在下方為它設定快速鍵、滑鼠按鈕或四指輕點。"
+        profileNoTrigger: "在這裡選擇設定檔只是為了編輯它。若要打開這個設定檔，請在下方為它設定快速鍵、滑鼠按鈕或四指輕點。",
+        scopeLabel: "生效範圍",
+        scopeAllApps: "所有應用程式",
+        scopeSpecificApps: "僅指定應用程式",
+        scopeAddAppButton: "加入應用程式…",
+        scopeRemoveAppLabel: "移除應用程式",
+        scopeAppsEmpty: "請至少加入一個應用程式以啟用自動切換。",
+        scopeBadgeGeneral: "通用",
+        scopeBadgeAppsFormat: "%d 個應用程式",
+        inheritGeneralTriggerLabel: "跟隨通用轉盤觸發",
+        inheritGeneralTriggerCaption: "自動沿用通用轉盤的快速鍵、滑鼠按鍵與四指輕點。"
     )
 
     static let zhHK = RadialMenuFeatureStrings(
@@ -1598,7 +1738,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "隱藏列表",
         trackpadTapLabel: "用四指輕點打開",
         trackpadTapConflict: "四指輕點已用於中鍵點按，因此不會打開這個轉盤。",
-        profileNoTrigger: "在這裡選擇設定檔只是為了編輯它。若要打開這個設定檔，請在下方為它設定快捷鍵、滑鼠按鈕或四指輕點。"
+        profileNoTrigger: "在這裡選擇設定檔只是為了編輯它。若要打開這個設定檔，請在下方為它設定快捷鍵、滑鼠按鈕或四指輕點。",
+        scopeLabel: "生效範圍",
+        scopeAllApps: "所有應用程式",
+        scopeSpecificApps: "僅指定應用程式",
+        scopeAddAppButton: "新增應用程式…",
+        scopeRemoveAppLabel: "移除應用程式",
+        scopeAppsEmpty: "請至少新增一個應用程式以啟用自動切換。",
+        scopeBadgeGeneral: "通用",
+        scopeBadgeAppsFormat: "%d 個應用程式",
+        inheritGeneralTriggerLabel: "跟隨通用轉盤觸發",
+        inheritGeneralTriggerCaption: "自動沿用通用轉盤的快捷鍵、滑鼠按鍵及四指輕點。"
     )
     static let uk = RadialMenuFeatureStrings(
         pageTitle: "Радіальне меню",
@@ -1702,6 +1852,16 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Сховати список",
         trackpadTapLabel: "Відкривати дотиком чотирма пальцями",
         trackpadTapConflict: "Дотик чотирма пальцями вже зайнятий середньою кнопкою, тому він не відкриває це колесо.",
-        profileNoTrigger: "Вибір профілю тут лише відкриває його для редагування. Щоб цей профіль відкривався, задайте йому нижче клавіатурне скорочення, кнопку миші або дотик чотирма пальцями."
+        profileNoTrigger: "Вибір профілю тут лише відкриває його для редагування. Щоб цей профіль відкривався, задайте йому нижче клавіатурне скорочення, кнопку миші або дотик чотирма пальцями.",
+        scopeLabel: "Застосовується до",
+        scopeAllApps: "Усі програми",
+        scopeSpecificApps: "Окремі програми",
+        scopeAddAppButton: "Додати програму…",
+        scopeRemoveAppLabel: "Видалити програму",
+        scopeAppsEmpty: "Додайте принаймні одну програму для автоматичного перемикання.",
+        scopeBadgeGeneral: "Усі програми",
+        scopeBadgeAppsFormat: "%d прогр.",
+        inheritGeneralTriggerLabel: "Використовувати тригер загального колеса",
+        inheritGeneralTriggerCaption: "Використовує скорочення, кнопку миші та дотик чотирма пальцями загального колеса."
     )
 }

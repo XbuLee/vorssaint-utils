@@ -27,6 +27,10 @@ struct RadialMenuSettings: View {
     @State private var dragging: RadialMenuItem?
     @State private var showList = false
     @State private var confirmingDeletion: RadialMenuProfile?
+    /// Profiles currently switched to "Specific apps" in the UI before their
+    /// first app is added, so the segmented picker stays on Specific apps.
+    @State private var appScopedProfileIDs: Set<UUID> = []
+    @State private var showingScopeAppPicker = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var text: RadialMenuFeatureStrings { FeatureStrings.radialMenu(l10n.language) }
@@ -110,7 +114,7 @@ struct RadialMenuSettings: View {
 
             Section {
                 profileManagementRow
-                if enabled, !RadialMenuSupport.hasTrigger(selectedProfile) {
+                if enabled, !RadialMenuSupport.hasTrigger(selectedProfile, in: profiles) {
                     Text(text.profileNoTrigger)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -207,6 +211,9 @@ struct RadialMenuSettings: View {
                              },
                              delete: isNew ? nil : { remove(id: item.id) })
         }
+        .sheet(isPresented: $showingScopeAppPicker) {
+            scopeAppPickerSheet
+        }
         .onChange(of: enabled) { _, on in
             RadialMenuService.shared.syncWithPreferences()
             requestAccessibilityIfNeeded(on)
@@ -226,7 +233,7 @@ struct RadialMenuSettings: View {
                 }
             )) {
                 ForEach(profiles) { profile in
-                    Text(profile.displayName(text))
+                    Text(profilePickerTitle(profile))
                         .tag(profile.id)
                 }
             }
@@ -271,6 +278,7 @@ struct RadialMenuSettings: View {
                 presenting: confirmingDeletion
             ) { profile in
                 Button(text.deleteProfileButton, role: .destructive) {
+                    appScopedProfileIDs.remove(profile.id)
                     deleteProfile(id: profile.id)
                 }
                 Button(l10n.s.uninstallerCancel, role: .cancel) {}
@@ -312,80 +320,224 @@ struct RadialMenuSettings: View {
         }
         .disabled(!enabled)
 
-        ProfileShortcutRow(
-            shortcutValue: Binding(
-                get: { profile.shortcut },
-                set: { newShortcut in
-                    guard profiles.indices.contains(pIndex) else { return }
-                    profiles[pIndex].shortcut = newShortcut
-                    persist()
-                }
-            ),
-            isEnabled: enabled,
-            text: text,
-            l10n: l10n,
-            conflictTitle: { shortcutConflictTitle($0, excluding: profile.id) },
-            onChange: {
-                persist()
-            }
-        )
-
-        Picker(text.profileMouseTriggerLabel, selection: Binding(
-            get: { profile.mouseButton },
-            set: { newTrigger in
+        Picker(text.scopeLabel, selection: Binding(
+            get: { isAppSpecificMode(profile) },
+            set: { specific in
                 guard profiles.indices.contains(pIndex) else { return }
-                // One wheel owns each button: claiming it here releases the others.
-                profiles = RadialMenuSupport.assigning(mouseButton: newTrigger,
-                                                       to: profiles[pIndex].id, in: profiles)
-                persist()
-                if RadialMenuMouseTrigger.sanitized(newTrigger) != .off, !permissions.accessibility {
-                    permissions.requestAccessibility()
+                if specific {
+                    appScopedProfileIDs.insert(profile.id)
+                } else {
+                    appScopedProfileIDs.remove(profile.id)
+                    if !profiles[pIndex].appBundleIDs.isEmpty {
+                        profiles[pIndex].appBundleIDs = []
+                        persist()
+                    }
                 }
             }
         )) {
-            Text(text.mouseTriggerOff).tag(RadialMenuMouseTrigger.off.rawValue)
-            ForEach(Array(MouseButtonShortcutSupport.buttonRange), id: \.self) { button in
-                Text(mouseTriggerName(for: button))
-                    .tag(RadialMenuMouseTrigger.button(button).rawValue)
-            }
+            Text(text.scopeAllApps).tag(false)
+            Text(text.scopeSpecificApps).tag(true)
         }
+        .pickerStyle(.segmented)
         .disabled(!enabled)
 
-        Text(text.mouseTriggerRequirement)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        if isAppSpecificMode(profile) {
+            scopeAppsSection(for: profile, profileIndex: pIndex)
 
-        if RadialMenuMouseTrigger.sanitized(profile.mouseButton) != .off {
-            if let button = RadialMenuMouseTrigger.sanitized(profile.mouseButton).buttonNumber,
-               button == MouseButtonShortcutSupport.backButtonNumber
-                || button == MouseButtonShortcutSupport.forwardButtonNumber {
-                Text(text.mouseTriggerWarning)
+            Toggle(text.inheritGeneralTriggerLabel, isOn: Binding(
+                get: { profile.inheritsGeneralTrigger },
+                set: { inherit in
+                    guard profiles.indices.contains(pIndex) else { return }
+                    profiles[pIndex].inheritsGeneralTrigger = inherit
+                    persist()
+                }
+            ))
+            .disabled(!enabled)
+
+            if profile.inheritsGeneralTrigger {
+                Text(text.inheritGeneralTriggerCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            buttonTestRow(for: profile.mouseButton)
         }
 
-        Toggle(text.trackpadTapLabel, isOn: Binding(
-            get: { profile.trackpadTap },
-            set: { on in
-                guard profiles.indices.contains(pIndex) else { return }
-                // One wheel owns the tap: claiming it here releases the others.
-                for index in profiles.indices { profiles[index].trackpadTap = on && index == pIndex }
-                persist()
-                if on, !permissions.accessibility { permissions.requestAccessibility() }
+        if !isAppSpecificMode(profile) || !profile.inheritsGeneralTrigger {
+            ProfileShortcutRow(
+                shortcutValue: Binding(
+                    get: { profile.shortcut },
+                    set: { newShortcut in
+                        guard profiles.indices.contains(pIndex) else { return }
+                        profiles[pIndex].shortcut = newShortcut
+                        persist()
+                    }
+                ),
+                isEnabled: enabled,
+                text: text,
+                l10n: l10n,
+                conflictTitle: { shortcutConflictTitle($0, excluding: profile.id) },
+                onChange: {
+                    persist()
+                }
+            )
+
+            Picker(text.profileMouseTriggerLabel, selection: Binding(
+                get: { profile.mouseButton },
+                set: { newTrigger in
+                    guard profiles.indices.contains(pIndex) else { return }
+                    profiles = RadialMenuSupport.assigning(mouseButton: newTrigger,
+                                                           to: profiles[pIndex].id, in: profiles)
+                    persist()
+                    if RadialMenuMouseTrigger.sanitized(newTrigger) != .off, !permissions.accessibility {
+                        permissions.requestAccessibility()
+                    }
+                }
+            )) {
+                Text(text.mouseTriggerOff).tag(RadialMenuMouseTrigger.off.rawValue)
+                ForEach(Array(MouseButtonShortcutSupport.buttonRange), id: \.self) { button in
+                    Text(mouseTriggerName(for: button))
+                        .tag(RadialMenuMouseTrigger.button(button).rawValue)
+                }
             }
-        ))
-        .disabled(!enabled)
+            .disabled(!enabled)
 
-        if profile.trackpadTap, MiddleClickSupport.radialMenuTapFingers(
-            radialMenuWantsTap: true,
-            middleClickTapFingers: AppFeature.middleClick.isAvailable && middleClickEnabled
-                ? middleClickTapFingers : 0) == 0 {
-            Text(text.trackpadTapConflict)
+            Text(text.mouseTriggerRequirement)
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(.secondary)
+
+            if RadialMenuMouseTrigger.sanitized(profile.mouseButton) != .off {
+                if let button = RadialMenuMouseTrigger.sanitized(profile.mouseButton).buttonNumber,
+                   button == MouseButtonShortcutSupport.backButtonNumber
+                    || button == MouseButtonShortcutSupport.forwardButtonNumber {
+                    Text(text.mouseTriggerWarning)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                buttonTestRow(for: profile.mouseButton)
+            }
+
+            Toggle(text.trackpadTapLabel, isOn: Binding(
+                get: { profile.trackpadTap },
+                set: { on in
+                    guard profiles.indices.contains(pIndex) else { return }
+                    profiles = RadialMenuSupport.assigning(trackpadTap: on,
+                                                           to: profiles[pIndex].id, in: profiles)
+                    persist()
+                    if on, !permissions.accessibility { permissions.requestAccessibility() }
+                }
+            ))
+            .disabled(!enabled)
+
+            if profile.trackpadTap, MiddleClickSupport.radialMenuTapFingers(
+                radialMenuWantsTap: true,
+                middleClickTapFingers: AppFeature.middleClick.isAvailable && middleClickEnabled
+                    ? middleClickTapFingers : 0) == 0 {
+                Text(text.trackpadTapConflict)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
+    }
+
+    private func isAppSpecificMode(_ profile: RadialMenuProfile) -> Bool {
+        !profile.appBundleIDs.isEmpty || appScopedProfileIDs.contains(profile.id)
+    }
+
+    private func profilePickerTitle(_ profile: RadialMenuProfile) -> String {
+        let base = profile.displayName(text)
+        if profile.appBundleIDs.isEmpty {
+            return "\(base) · \(text.scopeBadgeGeneral)"
+        }
+        if profile.appBundleIDs.count == 1, let only = profile.appBundleIDs.first {
+            return "\(base) · \(InstalledApps.name(for: only))"
+        }
+        return "\(base) · \(String(format: text.scopeBadgeAppsFormat, profile.appBundleIDs.count))"
+    }
+
+    @ViewBuilder
+    private func scopeAppsSection(for profile: RadialMenuProfile, profileIndex: Int) -> some View {
+        let sortedIDs = profile.appBundleIDs.sorted {
+            let byName = InstalledApps.name(for: $0)
+                .localizedCaseInsensitiveCompare(InstalledApps.name(for: $1))
+            return byName == .orderedSame ? $0 < $1 : byName == .orderedAscending
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+            if sortedIDs.isEmpty {
+                Text(text.scopeAppsEmpty)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(sortedIDs, id: \.self) { bundleID in
+                    HStack(spacing: 8) {
+                        Image(nsImage: InstalledApps.icon(for: bundleID))
+                            .resizable()
+                            .frame(width: 18, height: 18)
+                        Text(InstalledApps.name(for: bundleID))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button {
+                            removeScopeApp(bundleID, at: profileIndex)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(text.scopeRemoveAppLabel)
+                        .disabled(!enabled)
+                    }
+                }
+            }
+
+            Button {
+                showingScopeAppPicker = true
+            } label: {
+                Label(text.scopeAddAppButton, systemImage: "plus")
+            }
+            .controlSize(.small)
+            .disabled(!enabled)
+        }
+    }
+
+    private var scopeAppPickerSheet: some View {
+        let listed = Set(selectedProfile.appBundleIDs)
+        return AppPickerView(canBrowseApplications: true,
+                             acceptsExecutables: false) {
+            showingScopeAppPicker = false
+        } onSelect: { url in
+            showingScopeAppPicker = false
+            guard let identity = MouseAppExceptionSupport.pickedIdentity(for: url),
+                  !MouseAppExceptionSupport.isExecutablePathIdentity(identity) else { return }
+            addScopeApp(identity)
+        } onSelectApp: { app in
+            showingScopeAppPicker = false
+            guard let identity = app.explicitIdentity ?? MouseAppExceptionSupport.pickedIdentity(for: app.url),
+                  !MouseAppExceptionSupport.isExecutablePathIdentity(identity) else { return }
+            addScopeApp(identity)
+        } loadApps: {
+            InstalledApps.installedBundleApplications(excluding: listed,
+                                                       includeRunningApplications: true,
+                                                       acceptsExecutables: false)
+        }
+    }
+
+    private func addScopeApp(_ bundleID: String) {
+        let pIndex = selectedProfileIndex
+        guard profiles.indices.contains(pIndex),
+              let clean = RadialMenuAppRouting.normalizedBundleID(bundleID) else { return }
+        appScopedProfileIDs.insert(profiles[pIndex].id)
+        profiles[pIndex].appBundleIDs = RadialMenuAppRouting.normalizedBundleIDs(
+            profiles[pIndex].appBundleIDs + [clean]
+        )
+        persist()
+    }
+
+    private func removeScopeApp(_ bundleID: String, at profileIndex: Int) {
+        guard profiles.indices.contains(profileIndex) else { return }
+        appScopedProfileIDs.insert(profiles[profileIndex].id)
+        profiles[profileIndex].appBundleIDs.removeAll {
+            $0.caseInsensitiveCompare(bundleID) == .orderedSame
+        }
+        persist()
     }
 
     // MARK: - Mutations (every change lands in defaults right away)
