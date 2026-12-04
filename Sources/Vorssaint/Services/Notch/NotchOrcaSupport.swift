@@ -324,10 +324,17 @@ struct NotchOrcaWorkspaceItem: Equatable, Identifiable {
     }
 
     var headlineTitle: String {
-        NotchOrcaSupport.trimmed(displayName)
+        let baseTitle = NotchOrcaSupport.trimmed(displayName)
             ?? NotchOrcaSupport.trimmed(bot)
             ?? NotchOrcaSupport.trimmed(repo)
             ?? worktreeId
+        guard !isFolderWorkspace,
+              let cleanDisplay = NotchOrcaSupport.trimmed(displayName),
+              let cleanRepo = NotchOrcaSupport.trimmed(repo),
+              !cleanDisplay.localizedCaseInsensitiveContains(cleanRepo) else {
+            return baseTitle
+        }
+        return "\(cleanRepo) · \(cleanDisplay)"
     }
 
     var agentBadge: String? {
@@ -481,6 +488,49 @@ struct NotchOrcaSnapshot: Equatable {
     )
 }
 
+struct NotchOrcaLayoutKey: Equatable {
+    struct ItemSignature: Equatable {
+        let id: String
+        let effectiveState: NotchOrcaTaskState
+        let needsAttention: Bool
+        let hasMetadata: Bool
+        let subtitle: String
+        let subsessionSubtitles: [String]
+    }
+
+    let connection: NotchOrcaSnapshot.ConnectionState
+    let viewMode: NotchOrcaViewMode
+    let filter: NotchOrcaFilter
+    let expandedWorkspaceIDs: Set<String>
+    let items: [ItemSignature]
+
+    init(
+        snapshot: NotchOrcaSnapshot,
+        filter: NotchOrcaFilter,
+        viewMode: NotchOrcaViewMode,
+        expandedWorkspaceIDs: Set<String>
+    ) {
+        self.connection = snapshot.connection
+        self.viewMode = viewMode
+        self.filter = filter
+        let filtered = NotchOrcaSupport.filterItems(snapshot.items, by: filter)
+        let visibleIDs = Set(filtered.map(\.id))
+        let visibleExpanded = expandedWorkspaceIDs.intersection(visibleIDs)
+        self.expandedWorkspaceIDs = visibleExpanded
+        self.items = filtered.map { item in
+            let isExpanded = visibleExpanded.contains(item.id) && item.agents.count > 1
+            return ItemSignature(
+                id: item.id,
+                effectiveState: item.effectiveState,
+                needsAttention: item.needsAttention,
+                hasMetadata: item.cleanBranch != nil || item.linkedPR != nil || item.agentBadge != nil,
+                subtitle: item.subtitleText,
+                subsessionSubtitles: isExpanded ? item.sortedAgents.map(\.sessionSubtitle) : []
+            )
+        }
+    }
+}
+
 enum NotchOrcaJumpAction: Equatable {
     case terminalSwitch(handle: String)
     case worktreeActivate(worktreeId: String)
@@ -500,6 +550,138 @@ enum NotchOrcaSupport {
     static let activePollingInterval: TimeInterval = 3
     static let idlePollingInterval: TimeInterval = 15
     static let stripWingRange: ClosedRange<CGFloat> = 44...136
+
+    // Layout metrics matching NotchOrcaView for adaptive island height calculation.
+    static let headerBarHeight: CGFloat = 26
+    static let headerSpacing: CGFloat = 8
+    static let failedEmptyHeight: CGFloat = 156
+    static let groupHeaderHeight: CGFloat = 14
+    static let groupHeaderSpacing: CGFloat = 5
+    static let groupSpacing: CGFloat = 10
+    static let boardRowSpacing: CGFloat = 6
+    static let listRowSpacing: CGFloat = 4
+    static let bottomPadding: CGFloat = 4
+
+    static func contentHeight(
+        snapshot: NotchOrcaSnapshot,
+        filter: NotchOrcaFilter,
+        viewMode: NotchOrcaViewMode,
+        expandedWorkspaceIDs: Set<String>
+    ) -> CGFloat {
+        switch snapshot.connection {
+        case .loading where snapshot.items.isEmpty:
+            return 0
+        case .cliUnavailable:
+            return 0
+        case .failed where snapshot.items.isEmpty:
+            return failedEmptyHeight
+        default:
+            guard !snapshot.items.isEmpty else { return 0 }
+            let filtered = filterItems(snapshot.items, by: filter)
+            guard !filtered.isEmpty else { return 0 }
+            let bodyHeight: CGFloat
+            switch viewMode {
+            case .board:
+                bodyHeight = boardBodyHeight(items: filtered, expandedWorkspaceIDs: expandedWorkspaceIDs)
+            case .list:
+                bodyHeight = listBodyHeight(items: filtered, expandedWorkspaceIDs: expandedWorkspaceIDs)
+            }
+            return ceil(headerBarHeight + headerSpacing + bodyHeight)
+        }
+    }
+
+    private static func boardBodyHeight(
+        items: [NotchOrcaWorkspaceItem],
+        expandedWorkspaceIDs: Set<String>
+    ) -> CGFloat {
+        let groups = groupItems(items)
+        guard !groups.isEmpty else { return 0 }
+        var total: CGFloat = 0
+        for (groupIndex, group) in groups.enumerated() {
+            if groupIndex > 0 { total += groupSpacing }
+            total += groupHeaderHeight + groupHeaderSpacing
+            var rowCount = 0
+            var index = 0
+            while index < group.items.count {
+                let left = cardHeight(
+                    for: group.items[index],
+                    isExpanded: expandedWorkspaceIDs.contains(group.items[index].id)
+                )
+                let right: CGFloat
+                if index + 1 < group.items.count {
+                    right = cardHeight(
+                        for: group.items[index + 1],
+                        isExpanded: expandedWorkspaceIDs.contains(group.items[index + 1].id)
+                    )
+                } else {
+                    right = 0
+                }
+                if rowCount > 0 { total += boardRowSpacing }
+                total += max(left, right)
+                rowCount += 1
+                index += 2
+            }
+        }
+        return total + bottomPadding
+    }
+
+    private static func listBodyHeight(
+        items: [NotchOrcaWorkspaceItem],
+        expandedWorkspaceIDs: Set<String>
+    ) -> CGFloat {
+        guard !items.isEmpty else { return 0 }
+        var total: CGFloat = 0
+        for (index, item) in items.enumerated() {
+            if index > 0 { total += listRowSpacing }
+            total += rowHeight(for: item, isExpanded: expandedWorkspaceIDs.contains(item.id))
+        }
+        return total + bottomPadding
+    }
+
+    private static func cardHeight(for item: NotchOrcaWorkspaceItem, isExpanded: Bool) -> CGFloat {
+        // Vertical padding (7 * 2) + title line (~15).
+        var height: CGFloat = 14 + 15
+        let hasMetadata = item.cleanBranch != nil || item.linkedPR != nil || item.agentBadge != nil
+        if hasMetadata {
+            height += 4 + 15
+        }
+        if !item.subtitleText.isEmpty {
+            let estimatedLines: CGFloat = item.subtitleText.count > 28 ? 2 : 1
+            height += 4 + (estimatedLines * 13.5)
+        }
+        if isExpanded && item.agents.count > 1 {
+            height += expandedSubsessionsHeight(for: item, outerSpacing: 5)
+        }
+        return height
+    }
+
+    private static func rowHeight(for item: NotchOrcaWorkspaceItem, isExpanded: Bool) -> CGFloat {
+        // Vertical padding (6 * 2) + title/chips line (~16).
+        var height: CGFloat = 12 + 16
+        if !item.subtitleText.isEmpty {
+            height += 2 + 13.5
+        }
+        if isExpanded && item.agents.count > 1 {
+            height += expandedSubsessionsHeight(for: item, outerSpacing: 4)
+        }
+        return height
+    }
+
+    private static func expandedSubsessionsHeight(
+        for item: NotchOrcaWorkspaceItem,
+        outerSpacing: CGFloat
+    ) -> CGFloat {
+        let agents = item.sortedAgents
+        guard agents.count > 1 else { return 0 }
+        // outerSpacing + Divider (1) + outerSpacing
+        var height: CGFloat = outerSpacing * 2 + 1
+        for (index, agent) in agents.enumerated() {
+            if index > 0 { height += 3 }
+            // padding(.vertical, 4) * 2 + title (13) + optional subtitle (1.5 + 12)
+            height += agent.sessionSubtitle.isEmpty ? 21 : 34.5
+        }
+        return height
+    }
 
     static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
         NotchSupport.isEnabled(in: defaults)

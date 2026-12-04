@@ -19,6 +19,8 @@ final class NotchOrcaService: ObservableObject {
     @Published private(set) var isRefreshing = false
     @Published private(set) var timeWindow: NotchOrcaTimeWindow = NotchOrcaTimeWindow.current()
     @Published private(set) var viewMode: NotchOrcaViewMode = NotchOrcaViewMode.current()
+    @Published private(set) var selectedFilter: NotchOrcaFilter = .all
+    @Published private(set) var expandedWorkspaceIDs: Set<String> = []
 
     private var enabled = false
     private var notchExpanded = false
@@ -32,6 +34,15 @@ final class NotchOrcaService: ObservableObject {
 
     var showsCompactActivity: Bool {
         NotchOrcaSupport.isEnabled() && snapshot.summary.showsCompactActivity
+    }
+
+    var layoutKey: NotchOrcaLayoutKey {
+        NotchOrcaLayoutKey(
+            snapshot: snapshot,
+            filter: selectedFilter,
+            viewMode: viewMode,
+            expandedWorkspaceIDs: expandedWorkspaceIDs
+        )
     }
 
     func syncWithPreferences() {
@@ -65,6 +76,19 @@ final class NotchOrcaService: ObservableObject {
 
     func toggleViewMode() {
         setViewMode(viewMode == .board ? .list : .board)
+    }
+
+    func setFilter(_ filter: NotchOrcaFilter) {
+        guard selectedFilter != filter else { return }
+        selectedFilter = filter
+    }
+
+    func toggleWorkspaceExpanded(_ id: String) {
+        if expandedWorkspaceIDs.contains(id) {
+            expandedWorkspaceIDs.remove(id)
+        } else {
+            expandedWorkspaceIDs.insert(id)
+        }
     }
 
     func setTimeWindow(_ window: NotchOrcaTimeWindow) {
@@ -280,6 +304,11 @@ final class NotchOrcaService: ObservableObject {
         switch NotchOrcaSupport.parseWorktreesJSON(outcome.stdout) {
         case .success(let items):
             let summary = NotchOrcaSupport.summarize(items, now: now)
+            let validIDs = Set(items.filter { $0.agents.count > 1 }.map(\.id))
+            let prunedExpanded = expandedWorkspaceIDs.intersection(validIDs)
+            if prunedExpanded != expandedWorkspaceIDs {
+                expandedWorkspaceIDs = prunedExpanded
+            }
             snapshot = NotchOrcaSnapshot(
                 connection: .connected,
                 items: items,

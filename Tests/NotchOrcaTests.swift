@@ -7,9 +7,11 @@ import Foundation
 enum NotchOrcaTests {
     static func run(_ suite: TestSuite) {
         parsingContracts(suite)
+        headlineTitleFormattingContracts(suite)
         timestampAndFormattingContracts(suite)
         timeWindowAndViewModeContracts(suite)
         sortingFilterAndGroupingContracts(suite)
+        adaptiveHeightContracts(suite)
         pollingContracts(suite)
         jumpActionAndMultiSessionContracts(suite)
         compactStripAndWidthContracts(suite)
@@ -160,6 +162,62 @@ enum NotchOrcaTests {
                      "missing worktrees key fails gracefully")
     }
 
+    private static func headlineTitleFormattingContracts(_ suite: TestSuite) {
+        let vorssaint = NotchOrcaWorkspaceItem(
+            id: "v1", worktreeId: "v1", workspaceKind: "git", displayName: "custom-main",
+            repo: "vorssaint-utils", branch: "XbuLee/custom-main", bot: nil,
+            status: "working", sidebarStatus: "working", unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let projectGraph = NotchOrcaWorkspaceItem(
+            id: "p1", worktreeId: "p1", workspaceKind: "git", displayName: "custom-main",
+            repo: "project-graph", branch: "XbuLee/custom-main", bot: nil,
+            status: "working", sidebarStatus: "working", unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let sameName = NotchOrcaWorkspaceItem(
+            id: "s1", worktreeId: "s1", workspaceKind: "git", displayName: "vorssaint-utils",
+            repo: "vorssaint-utils", branch: "main", bot: nil,
+            status: "inactive", sidebarStatus: nil, unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let containsRepo = NotchOrcaWorkspaceItem(
+            id: "c1", worktreeId: "c1", workspaceKind: "git", displayName: "Vorssaint-Utils / main",
+            repo: "vorssaint-utils", branch: "main", bot: nil,
+            status: "inactive", sidebarStatus: nil, unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let noRepo = NotchOrcaWorkspaceItem(
+            id: "n1", worktreeId: "n1", workspaceKind: "git", displayName: "scratch-branch",
+            repo: nil, branch: "scratch-branch", bot: nil,
+            status: "inactive", sidebarStatus: nil, unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let aiSpaceBot = NotchOrcaWorkspaceItem(
+            id: "b1", worktreeId: "folder:1", workspaceKind: "folder-workspace", displayName: "AiSpace管家",
+            repo: "Bots", branch: nil, bot: "AiSpace管家",
+            status: "inactive", sidebarStatus: "done", unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+        let pqcBot = NotchOrcaWorkspaceItem(
+            id: "b2", worktreeId: "folder:2", workspaceKind: "folder-workspace", displayName: "PQC诊断专家",
+            repo: "Bots", branch: nil, bot: "PQC诊断专家",
+            status: "inactive", sidebarStatus: "done", unread: false, needsYouCount: 0,
+            lastActivityAt: 100, agents: []
+        )
+
+        suite.expect(vorssaint.headlineTitle == "vorssaint-utils · custom-main"
+                     && projectGraph.headlineTitle == "project-graph · custom-main",
+                     "git worktrees prepend repo name when distinct from displayName to distinguish same-named branches")
+        suite.expect(sameName.headlineTitle == "vorssaint-utils"
+                     && containsRepo.headlineTitle == "Vorssaint-Utils / main"
+                     && noRepo.headlineTitle == "scratch-branch",
+                     "git worktrees avoid duplicating repo name when displayName matches or already contains it")
+        suite.expect(aiSpaceBot.headlineTitle == "AiSpace管家"
+                     && pqcBot.headlineTitle == "PQC诊断专家",
+                     "folder-workspace bots keep concise names without prepending Bots repo prefix")
+    }
+
     private static func timestampAndFormattingContracts(_ suite: TestSuite) {
         // Millisecond vs second normalization
         suite.expect(NotchOrcaSupport.parseTimestamp(1796371869014) == 1796371869.014,
@@ -289,6 +347,113 @@ enum NotchOrcaTests {
         let idleSummary = NotchOrcaSupport.summarize([idle], now: now)
         suite.expect(!idleSummary.showsCompactActivity && idleSummary.compactReading.isEmpty,
                      "all-idle summary hides compact activity")
+    }
+
+    private static func adaptiveHeightContracts(_ suite: TestSuite) {
+        let geometry = NotchGeometry(
+            screen: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            safeAreaTop: 32,
+            cameraWidth: 185,
+            layout: .spacious,
+            compactSideRoom: 200
+        )
+        let chrome = geometry.headerTopInset + geometry.headerChromeHeight
+        suite.expect(geometry.expandedSize(module: .orca, orcaHeight: 112).height == chrome + 112
+                     && geometry.expandedSize(module: .orca, orcaHeight: 900).height == chrome + geometry.contentBudget
+                     && geometry.expandedSize(module: .orca, orcaHeight: 0).height == chrome + NotchLayout.emptyHeight
+                     && geometry.expandedSize(module: .orca).height == chrome + geometry.contentBudget,
+                     "orca expandedSize fits short content, uses emptyHeight for 0, and caps tall content at contentBudget")
+
+        let loadingSnap = NotchOrcaSnapshot.initial
+        let unavailableSnap = NotchOrcaSnapshot(connection: .cliUnavailable, items: [], summary: .empty, cliPath: nil, updatedAt: nil)
+        let failedSnap = NotchOrcaSnapshot(connection: .failed("offline"), items: [], summary: .empty, cliPath: nil, updatedAt: nil)
+        let emptySnap = NotchOrcaSnapshot(connection: .connected, items: [], summary: .empty, cliPath: "/bin/orca", updatedAt: nil)
+
+        suite.expect(NotchOrcaSupport.contentHeight(snapshot: loadingSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: []) == 0
+                     && NotchOrcaSupport.contentHeight(snapshot: unavailableSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: []) == 0
+                     && NotchOrcaSupport.contentHeight(snapshot: emptySnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: []) == 0
+                     && NotchOrcaSupport.contentHeight(snapshot: failedSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: []) == NotchOrcaSupport.failedEmptyHeight,
+                     "empty/loading/unavailable Orca states collapse to emptyHeight while failed state leaves room for retry")
+
+        let agent1 = NotchOrcaAgent(
+            id: "a1", state: "working", agentType: "codex", prompt: nil, taskTitle: "Fix layout",
+            displayName: "Worker 1", conversationName: nil, toolName: "edit_file", toolInput: nil,
+            lastAssistantMessage: "Editing NotchOrcaView", address: "term_1", orcaSessionId: nil,
+            activityStatus: "working", activityUnread: false, activityTitle: nil, updatedAt: 200
+        )
+        let agent2 = NotchOrcaAgent(
+            id: "a2", state: "done", agentType: "claude", prompt: nil, taskTitle: "Review",
+            displayName: "Worker 2", conversationName: nil, toolName: nil, toolInput: nil,
+            lastAssistantMessage: "Approved", address: "term_2", orcaSessionId: nil,
+            activityStatus: "done", activityUnread: false, activityTitle: nil, updatedAt: 150
+        )
+        let workingMulti = NotchOrcaWorkspaceItem(
+            id: "w1", worktreeId: "repo::/w1", workspaceKind: "git", displayName: "custom-main",
+            repo: "vorssaint-utils", branch: "custom-main", bot: nil, status: "working", sidebarStatus: "working",
+            unread: false, needsYouCount: 0, lastActivityAt: 200, agents: [agent1, agent2]
+        )
+        let workingSecond = NotchOrcaWorkspaceItem(
+            id: "w2", worktreeId: "repo::/w2", workspaceKind: "git", displayName: "custom-main",
+            repo: "project-graph", branch: "custom-main", bot: nil, status: "working", sidebarStatus: "working",
+            unread: false, needsYouCount: 0, lastActivityAt: 190, agents: [agent1]
+        )
+        let attentionItem = NotchOrcaWorkspaceItem(
+            id: "att1", worktreeId: "folder:1", workspaceKind: "folder-workspace", displayName: "AiSpace管家",
+            repo: "Bots", branch: nil, bot: "AiSpace管家", status: "inactive", sidebarStatus: "done",
+            unread: true, needsYouCount: 1, lastActivityAt: 180, agents: []
+        )
+
+        let oneItemSnap = NotchOrcaSnapshot(connection: .connected, items: [workingMulti], summary: NotchOrcaSupport.summarize([workingMulti]), cliPath: "/bin/orca", updatedAt: nil)
+        let twoSameGroupSnap = NotchOrcaSnapshot(connection: .connected, items: [workingMulti, workingSecond], summary: NotchOrcaSupport.summarize([workingMulti, workingSecond]), cliPath: "/bin/orca", updatedAt: nil)
+        let multiGroupSnap = NotchOrcaSnapshot(connection: .connected, items: [workingMulti, workingSecond, attentionItem], summary: NotchOrcaSupport.summarize([workingMulti, workingSecond, attentionItem]), cliPath: "/bin/orca", updatedAt: nil)
+
+        let oneBoard = NotchOrcaSupport.contentHeight(snapshot: oneItemSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        let twoBoard = NotchOrcaSupport.contentHeight(snapshot: twoSameGroupSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        let multiBoardAll = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        let multiBoardRunning = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .running, viewMode: .board, expandedWorkspaceIDs: [])
+        let multiBoardExpanded = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .running, viewMode: .board, expandedWorkspaceIDs: ["w1"])
+        let filterEmpty = NotchOrcaSupport.contentHeight(snapshot: oneItemSnap, filter: .attention, viewMode: .board, expandedWorkspaceIDs: [])
+
+        suite.expect(oneBoard > 0 && oneBoard < geometry.contentBudget
+                     && twoBoard == oneBoard
+                     && multiBoardAll > multiBoardRunning
+                     && multiBoardExpanded > multiBoardRunning
+                     && filterEmpty == 0,
+                     "board contentHeight fits compactly, pairs two items per row, shrinks on filter, grows on expanded sub-sessions, and returns 0 when filtered empty")
+
+        let listCollapsed = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .all, viewMode: .list, expandedWorkspaceIDs: [])
+        let listExpanded = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .all, viewMode: .list, expandedWorkspaceIDs: ["w1"])
+        let listRunning = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .running, viewMode: .list, expandedWorkspaceIDs: [])
+        suite.expect(listCollapsed > 0 && listExpanded > listCollapsed && listRunning < listCollapsed,
+                     "list contentHeight adapts to filter selection and expanded sub-sessions")
+
+        let manyItems = (0..<12).map { idx in
+            NotchOrcaWorkspaceItem(
+                id: "m\(idx)", worktreeId: "repo::/m\(idx)", workspaceKind: "git", displayName: "branch-\(idx)",
+                repo: "repo", branch: "branch-\(idx)", bot: nil, status: "working", sidebarStatus: "working",
+                unread: false, needsYouCount: 0, lastActivityAt: TimeInterval(1000 - idx), agents: [agent1]
+            )
+        }
+        let manySnap = NotchOrcaSnapshot(connection: .connected, items: manyItems, summary: NotchOrcaSupport.summarize(manyItems), cliPath: "/bin/orca", updatedAt: nil)
+        let manyHeight = NotchOrcaSupport.contentHeight(snapshot: manySnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        suite.expect(manyHeight > geometry.contentBudget
+                     && geometry.expandedSize(module: .orca, orcaHeight: manyHeight).height == chrome + geometry.contentBudget,
+                     "tall Orca lists exceed budget and clamp to contentBudget for internal scrolling")
+
+        let updatedTimestamps = NotchOrcaWorkspaceItem(
+            id: "w1", worktreeId: "repo::/w1", workspaceKind: "git", displayName: "custom-main",
+            repo: "vorssaint-utils", branch: "custom-main", bot: nil, status: "working", sidebarStatus: "working",
+            unread: false, needsYouCount: 0, lastActivityAt: 999, lastOutputAt: 1005, agents: [agent1, agent2]
+        )
+        let polledSnap = NotchOrcaSnapshot(connection: .connected, items: [updatedTimestamps], summary: NotchOrcaSupport.summarize([updatedTimestamps]), cliPath: "/bin/orca", updatedAt: Date())
+        let keyBefore = NotchOrcaLayoutKey(snapshot: oneItemSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        let keyAfterPoll = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: [])
+        let keyAfterExpand = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .board, expandedWorkspaceIDs: ["w1"])
+        let keyAfterMode = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .list, expandedWorkspaceIDs: [])
+        suite.expect(keyBefore == keyAfterPoll
+                     && keyBefore != keyAfterExpand
+                     && keyBefore != keyAfterMode,
+                     "NotchOrcaLayoutKey ignores volatile timestamp ticks while detecting expansion and view mode changes")
     }
 
     private static func pollingContracts(_ suite: TestSuite) {

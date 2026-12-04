@@ -10,18 +10,22 @@ struct NotchOrcaView: View {
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.notchSettingsPreview) private var preview
 
-    @State private var selectedFilter: NotchOrcaFilter = .all
-    @State private var expandedWorkspaceIDs: Set<String> = []
+    @State private var headerBarHeight: CGFloat = NotchOrcaSupport.headerBarHeight
 
     private var text: NotchOrcaStrings { FeatureStrings.notchOrca(l10n.language) }
 
     private var filteredItems: [NotchOrcaWorkspaceItem] {
-        NotchOrcaSupport.filterItems(orca.snapshot.items, by: selectedFilter)
+        NotchOrcaSupport.filterItems(orca.snapshot.items, by: orca.selectedFilter)
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: NotchOrcaSupport.headerSpacing) {
             headerBar
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+                    if measured.isFinite, measured > 0 {
+                        headerBarHeight = measured
+                    }
+                }
             content
         }
         .frame(width: size.width, height: size.height, alignment: .top)
@@ -83,12 +87,12 @@ struct NotchOrcaView: View {
         count: Int,
         label: String
     ) -> some View {
-        let isActive = selectedFilter == filter
+        let isActive = orca.selectedFilter == filter
         return Button {
-            if filter == .all || selectedFilter == filter {
-                selectedFilter = .all
+            if filter == .all || orca.selectedFilter == filter {
+                orca.setFilter(.all)
             } else {
-                selectedFilter = filter
+                orca.setFilter(filter)
             }
         } label: {
             HStack(spacing: 4) {
@@ -206,11 +210,21 @@ struct NotchOrcaView: View {
                 }
             } else {
                 TimelineView(.periodic(from: .now, by: 15)) { timeline in
+                    let layoutKey = orca.layoutKey
                     ScrollView {
-                        if orca.viewMode == .board {
-                            boardContent(now: timeline.date)
-                        } else {
-                            listContent(now: timeline.date)
+                        Group {
+                            if orca.viewMode == .board {
+                                boardContent(now: timeline.date)
+                            } else {
+                                listContent(now: timeline.date)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight in
+                            guard !preview, bodyHeight.isFinite, bodyHeight > 0 else { return }
+                            NotchService.shared.updateOrcaContentHeight(
+                                headerBarHeight + NotchOrcaSupport.headerSpacing + bodyHeight,
+                                layoutKey: layoutKey
+                            )
                         }
                     }
                     .scrollIndicators(.automatic)
@@ -227,7 +241,7 @@ struct NotchOrcaView: View {
             GridItem(.flexible(), spacing: 6, alignment: .top)
         ]
 
-        return LazyVStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 5) {
                     groupHeader(for: group)
@@ -237,7 +251,7 @@ struct NotchOrcaView: View {
                                 item: item,
                                 text: text,
                                 now: now,
-                                isExpanded: expandedWorkspaceIDs.contains(item.id),
+                                isExpanded: orca.expandedWorkspaceIDs.contains(item.id),
                                 onToggleExpand: { toggleExpanded(item.id) },
                                 onTapWorkspace: { jump(to: item) },
                                 onTapAgent: { agent in jump(to: agent, in: item) }
@@ -257,7 +271,7 @@ struct NotchOrcaView: View {
                     item: item,
                     text: text,
                     now: now,
-                    isExpanded: expandedWorkspaceIDs.contains(item.id),
+                    isExpanded: orca.expandedWorkspaceIDs.contains(item.id),
                     onToggleExpand: { toggleExpanded(item.id) },
                     onTapWorkspace: { jump(to: item) },
                     onTapAgent: { agent in jump(to: agent, in: item) }
@@ -301,11 +315,7 @@ struct NotchOrcaView: View {
     }
 
     private func toggleExpanded(_ id: String) {
-        if expandedWorkspaceIDs.contains(id) {
-            expandedWorkspaceIDs.remove(id)
-        } else {
-            expandedWorkspaceIDs.insert(id)
-        }
+        orca.toggleWorkspaceExpanded(id)
     }
 
     private func jump(to item: NotchOrcaWorkspaceItem) {

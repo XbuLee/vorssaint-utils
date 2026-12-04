@@ -196,6 +196,10 @@ final class NotchService: ObservableObject {
     @Published private var captureContentHeight: CGFloat?
     /// Kept after closing, so the next Fan Control detail opens at its size.
     @Published private var fanDetailHeight: CGFloat?
+    /// Measured Orca dashboard content height, keyed by its structural layout.
+    @Published private var orcaMeasuredHeight: CGFloat?
+    private var orcaMeasuredLayoutKey: NotchOrcaLayoutKey?
+    private var pendingOrcaMeasurement: (height: CGFloat, key: NotchOrcaLayoutKey)?
     @Published private(set) var power = PowerReading()
     @Published private var musicDetailVisible = false
     /// Set by the open island while a level reading shows below its page.
@@ -1009,7 +1013,26 @@ final class NotchService: ObservableObject {
                                      timerMode: NotchTimerService.shared.session.hasSession
                                         ? NotchTimerService.shared.session.mode : NotchTimerSupport.savedMode(),
                                      agentsHeight: module == .agents && !detail && !panel
-                                        ? agentsContentHeight(width: geometry.contentWidth) : nil)
+                                        ? agentsContentHeight(width: geometry.contentWidth) : nil,
+                                     orcaHeight: module == .orca && !detail && !panel
+                                        ? orcaContentHeight() : nil)
+    }
+
+    /// The Orca page fits its visible header, groups/rows, and expanded sub-sessions;
+    /// empty/loading states collapse to the compact empty height and tall lists scroll
+    /// inside the budget.
+    private func orcaContentHeight() -> CGFloat {
+        let orca = NotchOrcaService.shared
+        let computed = NotchOrcaSupport.contentHeight(
+            snapshot: orca.snapshot,
+            filter: orca.selectedFilter,
+            viewMode: orca.viewMode,
+            expandedWorkspaceIDs: orca.expandedWorkspaceIDs
+        )
+        if computed > 0, orcaMeasuredLayoutKey == orca.layoutKey, let measured = orcaMeasuredHeight, measured > 0 {
+            return measured
+        }
+        return computed
     }
 
     /// The AI page is as tall as the cards it shows; nil while the logs are
@@ -2189,6 +2212,38 @@ final class NotchService: ObservableObject {
         guard fanDetailHeight != measured else { return }
         fanDetailHeight = measured
         refreshPresentation()
+    }
+
+    /// Refines the Orca dashboard height to the exact rendered content size
+    /// (accounting for multi-line subtitles and expanded sub-sessions).
+    func updateOrcaContentHeight(_ height: CGFloat, layoutKey: NotchOrcaLayoutKey) {
+        guard expanded, selected == .orca, !showingAppPanel, !showingSections, !showingCommandBar,
+              selectedMetric == nil, height.isFinite, height > 0 else { return }
+        guard layoutKey == NotchOrcaService.shared.layoutKey else { return }
+        let measured = ceil(height)
+        if let pending = pendingOrcaMeasurement, pending.height == measured, pending.key == layoutKey {
+            return
+        }
+        if orcaMeasuredLayoutKey == layoutKey, let existing = orcaMeasuredHeight, abs(existing - measured) < 1 {
+            return
+        }
+        let waiting = pendingOrcaMeasurement != nil
+        pendingOrcaMeasurement = (measured, layoutKey)
+        guard !waiting else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let pending = self.pendingOrcaMeasurement else { return }
+            self.pendingOrcaMeasurement = nil
+            guard self.expanded, self.selected == .orca, !self.showingAppPanel, !self.showingSections,
+                  !self.showingCommandBar, self.selectedMetric == nil,
+                  pending.key == NotchOrcaService.shared.layoutKey else { return }
+            let budget = self.expandedGeometry.contentBudget
+            let previousEffective = min(budget, self.orcaContentHeight())
+            let nextEffective = min(budget, pending.height)
+            self.orcaMeasuredLayoutKey = pending.key
+            self.orcaMeasuredHeight = pending.height
+            guard abs(previousEffective - nextEffective) >= 1 else { return }
+            self.refreshPresentation()
+        }
     }
 
     func goBack() {
@@ -4701,7 +4756,8 @@ final class NotchService: ObservableObject {
                 }.store(in: &subscriptions)
         }
         if modules.contains(.orca) {
-            NotchOrcaService.shared.$snapshot
+            let orca = NotchOrcaService.shared
+            orca.$snapshot
                 .map(\.summary)
                 .removeDuplicates()
                 .receive(on: DispatchQueue.main)
@@ -4710,6 +4766,32 @@ final class NotchService: ObservableObject {
                     self?.objectWillChange.send()
                     self?.refreshPresentation()
                 }.store(in: &subscriptions)
+            Publishers.CombineLatest4(
+                orca.$snapshot,
+                orca.$viewMode,
+                orca.$selectedFilter,
+                orca.$expandedWorkspaceIDs
+            )
+            .map { snapshot, viewMode, filter, expandedIDs in
+                NotchOrcaLayoutKey(
+                    snapshot: snapshot,
+                    filter: filter,
+                    viewMode: viewMode,
+                    expandedWorkspaceIDs: expandedIDs
+                )
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.orcaMeasuredHeight = nil
+                self.orcaMeasuredLayoutKey = nil
+                self.pendingOrcaMeasurement = nil
+                guard self.selected == .orca else { return }
+                self.objectWillChange.send()
+                self.refreshPresentation()
+            }.store(in: &subscriptions)
         }
         if modules.contains(.music) {
             let music = NotchMusicService.shared
