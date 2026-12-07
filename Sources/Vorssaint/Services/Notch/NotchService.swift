@@ -1026,8 +1026,7 @@ final class NotchService: ObservableObject {
         let computed = NotchOrcaSupport.contentHeight(
             snapshot: orca.snapshot,
             filter: orca.selectedFilter,
-            viewMode: orca.viewMode,
-            expandedWorkspaceIDs: orca.expandedWorkspaceIDs
+            viewMode: orca.viewMode
         )
         if computed > 0, orcaMeasuredLayoutKey == orca.layoutKey, let measured = orcaMeasuredHeight, measured > 0 {
             return measured
@@ -4766,18 +4765,16 @@ final class NotchService: ObservableObject {
                     self?.objectWillChange.send()
                     self?.refreshPresentation()
                 }.store(in: &subscriptions)
-            Publishers.CombineLatest4(
+            Publishers.CombineLatest3(
                 orca.$snapshot,
                 orca.$viewMode,
-                orca.$selectedFilter,
-                orca.$expandedWorkspaceIDs
+                orca.$selectedFilter
             )
-            .map { snapshot, viewMode, filter, expandedIDs in
+            .map { snapshot, viewMode, filter in
                 NotchOrcaLayoutKey(
                     snapshot: snapshot,
                     filter: filter,
-                    viewMode: viewMode,
-                    expandedWorkspaceIDs: expandedIDs
+                    viewMode: viewMode
                 )
             }
             .removeDuplicates()

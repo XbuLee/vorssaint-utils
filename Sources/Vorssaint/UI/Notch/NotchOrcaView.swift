@@ -14,7 +14,7 @@ struct NotchOrcaView: View {
 
     private var text: NotchOrcaStrings { FeatureStrings.notchOrca(l10n.language) }
 
-    private var filteredItems: [NotchOrcaWorkspaceItem] {
+    private var filteredItems: [NotchOrcaTask] {
         NotchOrcaSupport.filterItems(orca.snapshot.items, by: orca.selectedFilter)
     }
 
@@ -40,16 +40,16 @@ struct NotchOrcaView: View {
         HStack(spacing: 6) {
             HStack(spacing: 4) {
                 filterChip(
-                    filter: .running,
-                    dotColor: orca.snapshot.summary.workingCount > 0 ? .green : .secondary.opacity(0.4),
-                    count: orca.snapshot.summary.workingCount,
-                    label: text.runningLabel
-                )
-                filterChip(
                     filter: .attention,
                     dotColor: orca.snapshot.summary.attentionCount > 0 ? .orange : .secondary.opacity(0.4),
                     count: orca.snapshot.summary.attentionCount,
                     label: text.attentionLabel
+                )
+                filterChip(
+                    filter: .running,
+                    dotColor: orca.snapshot.summary.workingCount > 0 ? .green : .secondary.opacity(0.4),
+                    count: orca.snapshot.summary.workingCount,
+                    label: text.runningLabel
                 )
                 filterChip(
                     filter: .all,
@@ -64,8 +64,8 @@ struct NotchOrcaView: View {
             HStack(spacing: 4) {
                 timeWindowPicker
                 NotchIconButton(
-                    symbol: orca.viewMode == .board ? "list.bullet" : "square.grid.2x2",
-                    title: orca.viewMode == .board ? text.switchToListView : text.switchToBoardView
+                    symbol: orca.viewMode == .stream ? "square.grid.2x2" : "list.bullet",
+                    title: orca.viewMode == .stream ? text.switchToGridView : text.switchToStreamView
                 ) {
                     orca.toggleViewMode()
                 }
@@ -213,10 +213,10 @@ struct NotchOrcaView: View {
                     let layoutKey = orca.layoutKey
                     ScrollView {
                         Group {
-                            if orca.viewMode == .board {
-                                boardContent(now: timeline.date)
+                            if orca.viewMode == .stream {
+                                streamContent(now: timeline.date)
                             } else {
-                                listContent(now: timeline.date)
+                                gridContent(now: timeline.date)
                             }
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight in
@@ -234,51 +234,47 @@ struct NotchOrcaView: View {
         }
     }
 
-    private func boardContent(now: Date) -> some View {
+    private func streamContent(now: Date) -> some View {
         let groups = NotchOrcaSupport.groupItems(filteredItems)
-        let columns = [
-            GridItem(.flexible(), spacing: 6, alignment: .top),
-            GridItem(.flexible(), spacing: 6, alignment: .top)
-        ]
-
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: NotchOrcaSupport.groupSpacing) {
             ForEach(groups) { group in
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: NotchOrcaSupport.groupHeaderSpacing) {
                     groupHeader(for: group)
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(group.items) { item in
-                            NotchOrcaTaskCard(
-                                item: item,
-                                text: text,
-                                now: now,
-                                isExpanded: orca.expandedWorkspaceIDs.contains(item.id),
-                                onToggleExpand: { toggleExpanded(item.id) },
-                                onTapWorkspace: { jump(to: item) },
-                                onTapAgent: { agent in jump(to: agent, in: item) }
-                            )
+                    LazyVStack(spacing: NotchOrcaSupport.streamRowSpacing) {
+                        ForEach(group.items) { task in
+                            NotchOrcaTaskRow(task: task, text: text, now: now) {
+                                jump(to: task)
+                            }
                         }
                     }
                 }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, NotchOrcaSupport.bottomPadding)
     }
 
-    private func listContent(now: Date) -> some View {
-        LazyVStack(spacing: 4) {
-            ForEach(filteredItems) { item in
-                NotchOrcaTaskRow(
-                    item: item,
-                    text: text,
-                    now: now,
-                    isExpanded: orca.expandedWorkspaceIDs.contains(item.id),
-                    onToggleExpand: { toggleExpanded(item.id) },
-                    onTapWorkspace: { jump(to: item) },
-                    onTapAgent: { agent in jump(to: agent, in: item) }
-                )
+    private func gridContent(now: Date) -> some View {
+        let groups = NotchOrcaSupport.groupItems(filteredItems)
+        let columns = [
+            GridItem(.flexible(), spacing: NotchOrcaSupport.gridRowSpacing, alignment: .top),
+            GridItem(.flexible(), spacing: NotchOrcaSupport.gridRowSpacing, alignment: .top)
+        ]
+
+        return VStack(alignment: .leading, spacing: NotchOrcaSupport.groupSpacing) {
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: NotchOrcaSupport.groupHeaderSpacing) {
+                    groupHeader(for: group)
+                    LazyVGrid(columns: columns, spacing: NotchOrcaSupport.gridRowSpacing) {
+                        ForEach(group.items) { task in
+                            NotchOrcaTaskCard(task: task, text: text, now: now) {
+                                jump(to: task)
+                            }
+                        }
+                    }
+                }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, NotchOrcaSupport.bottomPadding)
     }
 
     private func groupHeader(for group: NotchOrcaTaskGroup) -> some View {
@@ -300,32 +296,23 @@ struct NotchOrcaView: View {
 
     private func groupTitle(_ kind: NotchOrcaGroupKind) -> String {
         switch kind {
-        case .running: return text.runningLabel
         case .attention: return text.attentionLabel
+        case .running: return text.runningLabel
         case .recent: return text.recentGroupLabel
         }
     }
 
     private func groupDotColor(_ kind: NotchOrcaGroupKind) -> Color {
         switch kind {
-        case .running: return .green
         case .attention: return .orange
+        case .running: return .green
         case .recent: return .secondary.opacity(0.55)
         }
     }
 
-    private func toggleExpanded(_ id: String) {
-        orca.toggleWorkspaceExpanded(id)
-    }
-
-    private func jump(to item: NotchOrcaWorkspaceItem) {
+    private func jump(to task: NotchOrcaTask) {
         if !preview { NotchService.shared.collapse() }
-        orca.jump(to: item)
-    }
-
-    private func jump(to agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) {
-        if !preview { NotchService.shared.collapse() }
-        orca.jump(to: agent, in: item)
+        orca.jump(to: task)
     }
 
     private func openOrcaApp() {
@@ -334,409 +321,113 @@ struct NotchOrcaView: View {
     }
 }
 
-private struct NotchOrcaTaskCard: View {
-    let item: NotchOrcaWorkspaceItem
-    let text: NotchOrcaStrings
-    let now: Date
-    let isExpanded: Bool
-    let onToggleExpand: () -> Void
-    let onTapWorkspace: () -> Void
-    let onTapAgent: (NotchOrcaAgent) -> Void
-
-    @State private var hovering = false
-
-    private var dotColor: Color {
-        NotchOrcaUIStyle.dotColor(for: item.effectiveState)
-    }
-
-    private var timeLabel: String? {
-        NotchOrcaUIStyle.timeLabel(for: item, now: now, text: text)
-    }
-
-    private var helpText: String {
-        NotchOrcaUIStyle.tooltip(for: item, now: now, text: text)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 6) {
-                Button(action: onTapWorkspace) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(dotColor)
-                                .frame(width: 6.5, height: 6.5)
-
-                            Text(item.headlineTitle)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            Spacer(minLength: 2)
-
-                            if let timeLabel {
-                                Text(timeLabel)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(item.effectiveState == .working ? Color.green.opacity(0.9) : Color.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        metadataRow
-
-                        if !item.subtitleText.isEmpty {
-                            Text(item.subtitleText)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .truncationMode(.tail)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(helpText)
-
-                if item.agents.count > 1 {
-                    NotchOrcaSessionsToggle(
-                        count: item.agents.count,
-                        isExpanded: isExpanded,
-                        text: text,
-                        action: onToggleExpand
-                    )
-                }
-            }
-
-            if isExpanded && item.agents.count > 1 {
-                Divider()
-                    .overlay(Color.white.opacity(0.08))
-                VStack(spacing: 3) {
-                    ForEach(item.sortedAgents) { agent in
-                        NotchOrcaSubsessionRow(agent: agent, item: item, text: text, now: now) {
-                            onTapAgent(agent)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(hovering ? 0.09 : 0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.white.opacity(hovering ? 0.14 : 0.06), lineWidth: 0.5)
-        )
-        .onHover { hovering = $0 }
-    }
-
-    @ViewBuilder private var metadataRow: some View {
-        let hasBranch = item.cleanBranch != nil
-        let hasPR = item.linkedPR != nil
-        let hasBadge = item.agentBadge != nil
-        if hasBranch || hasPR || hasBadge {
-            HStack(spacing: 4) {
-                if let branch = item.cleanBranch {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 8, weight: .medium))
-                        Text(branch)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Color.white.opacity(0.07), in: Capsule())
-                }
-
-                if let pr = item.linkedPR {
-                    Text(pr.badgeText)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary.opacity(0.8))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                        .lineLimit(1)
-                }
-
-                if let badge = item.agentBadge {
-                    Text(badge)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.white.opacity(0.06), in: Capsule())
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-            }
-        }
-    }
-}
-
+/// Default single-column flat task row.
 private struct NotchOrcaTaskRow: View {
-    let item: NotchOrcaWorkspaceItem
-    let text: NotchOrcaStrings
-    let now: Date
-    let isExpanded: Bool
-    let onToggleExpand: () -> Void
-    let onTapWorkspace: () -> Void
-    let onTapAgent: (NotchOrcaAgent) -> Void
-
-    @State private var hovering = false
-
-    private var dotColor: Color {
-        NotchOrcaUIStyle.dotColor(for: item.effectiveState)
-    }
-
-    private var timeLabel: String? {
-        NotchOrcaUIStyle.timeLabel(for: item, now: now, text: text)
-    }
-
-    private var helpText: String {
-        NotchOrcaUIStyle.tooltip(for: item, now: now, text: text)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Button(action: onTapWorkspace) {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 6.5, height: 6.5)
-                            .padding(.leading, 2)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 5) {
-                                Text(item.headlineTitle)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-
-                                if let branch = item.cleanBranch {
-                                    Text(branch)
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 4.5)
-                                        .padding(.vertical, 1)
-                                        .background(Color.white.opacity(0.07), in: Capsule())
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-
-                                if let pr = item.linkedPR {
-                                    Text(pr.badgeText)
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.primary.opacity(0.8))
-                                        .padding(.horizontal, 4.5)
-                                        .padding(.vertical, 1)
-                                        .background(Color.white.opacity(0.10), in: Capsule())
-                                        .lineLimit(1)
-                                }
-
-                                if let badge = item.agentBadge {
-                                    Text(badge)
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 4.5)
-                                        .padding(.vertical, 1)
-                                        .background(Color.white.opacity(0.06), in: Capsule())
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            if !item.subtitleText.isEmpty {
-                                Text(item.subtitleText)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        if let timeLabel {
-                            Text(timeLabel)
-                                .font(.system(size: 10, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(item.effectiveState == .working ? Color.green.opacity(0.9) : Color.secondary)
-                                .lineLimit(1)
-                        }
-
-                        Image(systemName: NotchOrcaSupport.jumpAction(for: item) == .openAppOnly ? "arrow.up.forward.app" : "arrow.up.forward")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.35))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(helpText)
-
-                if item.agents.count > 1 {
-                    NotchOrcaSessionsToggle(
-                        count: item.agents.count,
-                        isExpanded: isExpanded,
-                        text: text,
-                        action: onToggleExpand
-                    )
-                }
-            }
-
-            if isExpanded && item.agents.count > 1 {
-                Divider()
-                    .overlay(Color.white.opacity(0.08))
-                VStack(spacing: 3) {
-                    ForEach(item.sortedAgents) { agent in
-                        NotchOrcaSubsessionRow(agent: agent, item: item, text: text, now: now) {
-                            onTapAgent(agent)
-                        }
-                    }
-                }
-                .padding(.leading, 12)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(hovering ? 0.09 : 0.04))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.white.opacity(hovering ? 0.14 : 0.05), lineWidth: 0.5)
-        )
-        .onHover { hovering = $0 }
-    }
-}
-
-private struct NotchOrcaSessionsToggle: View {
-    let count: Int
-    let isExpanded: Bool
-    let text: NotchOrcaStrings
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 2.5) {
-                Text("\(count)")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .monospacedDigit()
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-            }
-            .foregroundStyle(isExpanded || hovering ? .primary : .secondary)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 3)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isExpanded || hovering ? 0.14 : 0.07))
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(isExpanded ? text.collapseSessions : text.expandSessions)
-    }
-}
-
-private struct NotchOrcaSubsessionRow: View {
-    let agent: NotchOrcaAgent
-    let item: NotchOrcaWorkspaceItem
+    let task: NotchOrcaTask
     let text: NotchOrcaStrings
     let now: Date
     let onTap: () -> Void
 
     @State private var hovering = false
 
+    private var dotColor: Color {
+        NotchOrcaUIStyle.dotColor(for: task.state)
+    }
+
     private var timeLabel: String? {
-        NotchOrcaUIStyle.timeLabel(for: agent, now: now, text: text)
+        NotchOrcaUIStyle.timeLabel(for: task, now: now, text: text)
     }
 
     private var helpText: String {
-        NotchOrcaUIStyle.tooltip(for: agent, in: item, now: now, text: text)
-    }
-
-    private var jumpSymbol: String {
-        NotchOrcaSupport.jumpAction(for: agent, in: item) == .openAppOnly ? "arrow.up.forward.app" : "arrow.up.forward"
+        NotchOrcaUIStyle.tooltip(for: task, now: now, text: text)
     }
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Circle()
-                    .fill(NotchOrcaUIStyle.dotColor(for: agent.effectiveState))
-                    .frame(width: 5.5, height: 5.5)
+                    .fill(dotColor)
+                    .frame(width: 6.5, height: 6.5)
+                    .padding(.leading, 2)
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 4) {
-                        Text(agent.sessionTitle)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.primary.opacity(0.92))
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 5) {
+                        if let botTag = task.sourceLabel, botTag.caseInsensitiveCompare(task.title) != .orderedSame {
+                            Text(botTag)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        Text(task.title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        if let badge = agent.formattedAgentType, badge != agent.sessionTitle {
+                        if let pr = task.linkedPR {
+                            Text(pr.badgeText)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.primary.opacity(0.8))
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        if let badge = task.agentType {
                             Text(badge)
-                                .font(.system(size: 9, weight: .medium))
+                                .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 0.5)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
                                 .background(Color.white.opacity(0.06), in: Capsule())
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
 
-                    if !agent.sessionSubtitle.isEmpty {
-                        Text(agent.sessionSubtitle)
-                            .font(.system(size: 9.5))
+                    if !task.subtitle.isEmpty {
+                        Text(task.subtitle)
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 4)
+                HStack(spacing: 5) {
+                    if let timeLabel {
+                        Text(timeLabel)
+                            .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(task.state == .working ? Color.green.opacity(0.9) : Color.secondary)
+                            .lineLimit(1)
+                    }
 
-                if let timeLabel {
-                    Text(timeLabel)
-                        .font(.system(size: 9.5))
-                        .monospacedDigit()
-                        .foregroundStyle(agent.effectiveState == .working ? Color.green.opacity(0.85) : Color.secondary)
-                        .lineLimit(1)
+                    NotchOrcaJumpBadge(isPrecise: task.isPreciseJump, hovering: hovering)
                 }
-
-                Image(systemName: jumpSymbol)
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(.secondary.opacity(hovering ? 0.9 : 0.35))
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.white.opacity(hovering ? 0.10 : 0.03))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.09 : 0.04))
             )
-            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(hovering ? 0.14 : 0.055), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -744,11 +435,135 @@ private struct NotchOrcaSubsessionRow: View {
     }
 }
 
+/// Equal-height compact 2-column grid card (no nested expansion).
+private struct NotchOrcaTaskCard: View {
+    let task: NotchOrcaTask
+    let text: NotchOrcaStrings
+    let now: Date
+    let onTap: () -> Void
+
+    @State private var hovering = false
+
+    private var dotColor: Color {
+        NotchOrcaUIStyle.dotColor(for: task.state)
+    }
+
+    private var timeLabel: String? {
+        NotchOrcaUIStyle.timeLabel(for: task, now: now, text: text)
+    }
+
+    private var helpText: String {
+        NotchOrcaUIStyle.tooltip(for: task, now: now, text: text)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+
+                    Text(task.title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 2)
+
+                    if let timeLabel {
+                        Text(timeLabel)
+                            .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(task.state == .working ? Color.green.opacity(0.9) : Color.secondary)
+                            .lineLimit(1)
+                    }
+
+                    NotchOrcaJumpBadge(isPrecise: task.isPreciseJump, hovering: hovering)
+                }
+
+                if task.hasMetadata {
+                    HStack(spacing: 4) {
+                        if let botTag = task.sourceLabel {
+                            Text(botTag)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                                .lineLimit(1)
+                        }
+                        if let pr = task.linkedPR {
+                            Text(pr.badgeText)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.primary.opacity(0.8))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .lineLimit(1)
+                        }
+                        if let badge = task.agentType {
+                            Text(badge)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.06), in: Capsule())
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                if !task.subtitle.isEmpty {
+                    Text(task.subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(task.hasMetadata ? 1 : 2)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: NotchOrcaSupport.gridCardHeight, maxHeight: NotchOrcaSupport.gridCardHeight, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.09 : 0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(hovering ? 0.14 : 0.06), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(helpText)
+    }
+}
+
+private struct NotchOrcaJumpBadge: View {
+    let isPrecise: Bool
+    let hovering: Bool
+
+    var body: some View {
+        Image(systemName: isPrecise ? "arrow.up.forward" : "macwindow")
+            .font(.system(size: isPrecise ? 9.5 : 9, weight: .medium))
+            .foregroundStyle(.secondary.opacity(isPrecise ? (hovering ? 0.9 : 0.4) : (hovering ? 0.65 : 0.22)))
+    }
+}
+
 private enum NotchOrcaUIStyle {
     static func dotColor(for state: NotchOrcaTaskState) -> Color {
         switch state {
-        case .working: return .green
         case .needsYou, .unread: return .orange
+        case .working: return .green
         case .done: return .secondary.opacity(0.6)
         case .idle: return .secondary.opacity(0.35)
         }
@@ -764,63 +579,26 @@ private enum NotchOrcaUIStyle {
         }
     }
 
-    static func timeLabel(for item: NotchOrcaWorkspaceItem, now: Date, text: NotchOrcaStrings) -> String? {
-        if item.effectiveState == .working {
-            return NotchOrcaSupport.formatWorkingDuration(since: item.workingStartedAt, now: now, text: text)
+    static func timeLabel(for task: NotchOrcaTask, now: Date, text: NotchOrcaStrings) -> String? {
+        if task.state == .working {
+            return NotchOrcaSupport.formatWorkingDuration(since: task.workingStartedAt ?? task.lastActivityAt, now: now, text: text)
         }
-        return NotchOrcaSupport.formatRelativeTime(for: item.effectiveActivityAt, now: now, text: text)
+        return NotchOrcaSupport.formatRelativeTime(for: task.lastActivityAt, now: now, text: text)
     }
 
-    static func timeLabel(for agent: NotchOrcaAgent, now: Date, text: NotchOrcaStrings) -> String? {
-        if agent.effectiveState == .working {
-            return NotchOrcaSupport.formatWorkingDuration(since: agent.workingReferenceTime, now: now, text: text)
-        }
-        return NotchOrcaSupport.formatRelativeTime(for: agent.activityReferenceTime, now: now, text: text)
-    }
-
-    static func tooltip(for item: NotchOrcaWorkspaceItem, now: Date, text: NotchOrcaStrings) -> String {
-        var parts: [String] = [statusText(for: item.effectiveState, text: text)]
-        let exactTimestamp = item.effectiveState == .working ? item.workingStartedAt : item.effectiveActivityAt
+    static func tooltip(for task: NotchOrcaTask, now: Date, text: NotchOrcaStrings) -> String {
+        var parts: [String] = [statusText(for: task.state, text: text)]
+        let exactTimestamp = task.state == .working ? (task.workingStartedAt ?? task.lastActivityAt) : task.lastActivityAt
         if let exact = NotchOrcaSupport.formatExactTime(exactTimestamp, now: now) {
             parts.append(exact)
         }
-        if !item.tooltipDetail.isEmpty {
-            parts.append(item.tooltipDetail)
+        if !task.tooltipDetail.isEmpty {
+            parts.append(task.tooltipDetail)
         }
-        if !item.subtitleText.isEmpty {
-            parts.append(item.subtitleText)
+        if !task.subtitle.isEmpty {
+            parts.append(task.subtitle)
         }
-        let jumpHint = NotchOrcaSupport.jumpAction(for: item) == .openAppOnly
-            ? text.folderJumpHint
-            : text.jumpHint
-        parts.append(jumpHint)
-        return parts.joined(separator: " · ")
-    }
-
-    static func tooltip(
-        for agent: NotchOrcaAgent,
-        in item: NotchOrcaWorkspaceItem,
-        now: Date,
-        text: NotchOrcaStrings
-    ) -> String {
-        var parts: [String] = [statusText(for: agent.effectiveState, text: text)]
-        let ts = agent.effectiveState == .working ? agent.workingReferenceTime : agent.activityReferenceTime
-        if let exact = NotchOrcaSupport.formatExactTime(ts, now: now) {
-            parts.append(exact)
-        }
-        if let badge = agent.formattedAgentType {
-            parts.append(badge)
-        }
-        if let tool = NotchOrcaSupport.trimmed(agent.toolName), agent.effectiveState == .working {
-            parts.append(tool)
-        }
-        if !agent.sessionSubtitle.isEmpty {
-            parts.append(agent.sessionSubtitle)
-        }
-        let jumpHint = NotchOrcaSupport.jumpAction(for: agent, in: item) == .openAppOnly
-            ? text.folderJumpHint
-            : text.jumpSessionHint
-        parts.append(jumpHint)
+        parts.append(task.isPreciseJump ? text.jumpHint : text.folderJumpHint)
         return parts.joined(separator: " · ")
     }
 }

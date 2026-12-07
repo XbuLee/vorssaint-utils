@@ -6,11 +6,11 @@ import Foundation
 import os
 
 enum NotchOrcaViewMode: String, CaseIterable, Equatable {
-    case board
-    case list
+    case stream
+    case grid
 
     static func current(in defaults: UserDefaults = .standard) -> NotchOrcaViewMode {
-        NotchOrcaViewMode(rawValue: defaults.string(forKey: DefaultsKey.notchOrcaViewMode) ?? "") ?? .board
+        NotchOrcaViewMode(rawValue: defaults.string(forKey: DefaultsKey.notchOrcaViewMode) ?? "") ?? .stream
     }
 
     static func save(_ mode: NotchOrcaViewMode, in defaults: UserDefaults = .standard) {
@@ -26,6 +26,14 @@ enum NotchOrcaTimeWindow: String, CaseIterable, Equatable, Identifiable {
     var id: String { rawValue }
     var label: String { rawValue }
 
+    var seconds: TimeInterval {
+        switch self {
+        case .oneHour: return 3_600
+        case .twentyFourHours: return 86_400
+        case .sevenDays: return 604_800
+        }
+    }
+
     static func current(in defaults: UserDefaults = .standard) -> NotchOrcaTimeWindow {
         NotchOrcaTimeWindow(rawValue: defaults.string(forKey: DefaultsKey.notchOrcaTimeWindow) ?? "") ?? .twentyFourHours
     }
@@ -37,13 +45,13 @@ enum NotchOrcaTimeWindow: String, CaseIterable, Equatable, Identifiable {
 
 enum NotchOrcaFilter: String, CaseIterable, Equatable {
     case all
-    case running
     case attention
+    case running
 }
 
 enum NotchOrcaGroupKind: String, CaseIterable, Equatable, Identifiable {
-    case running
     case attention
+    case running
     case recent
 
     var id: String { rawValue }
@@ -51,25 +59,33 @@ enum NotchOrcaGroupKind: String, CaseIterable, Equatable, Identifiable {
 
 struct NotchOrcaTaskGroup: Equatable, Identifiable {
     let kind: NotchOrcaGroupKind
-    let items: [NotchOrcaWorkspaceItem]
+    let items: [NotchOrcaTask]
 
     var id: NotchOrcaGroupKind { kind }
 }
 
 enum NotchOrcaTaskState: String, Equatable, Hashable, Comparable {
-    case working
     case needsYou
     case unread
+    case working
     case done
     case idle
 
     var priority: Int {
         switch self {
-        case .working: return 0
-        case .needsYou: return 1
-        case .unread: return 2
+        case .needsYou: return 0
+        case .unread: return 1
+        case .working: return 2
         case .done: return 3
         case .idle: return 4
+        }
+    }
+
+    var groupKind: NotchOrcaGroupKind {
+        switch self {
+        case .needsYou, .unread: return .attention
+        case .working: return .running
+        case .done, .idle: return .recent
         }
     }
 
@@ -92,351 +108,140 @@ struct NotchOrcaLinkedPR: Equatable {
     }
 }
 
-struct NotchOrcaAgent: Equatable, Identifiable {
-    let id: String
-    let state: String
-    let agentType: String?
-    let prompt: String?
-    let taskTitle: String?
-    let displayName: String?
-    let conversationName: String?
-    let toolName: String?
-    let toolInput: String?
-    let lastAssistantMessage: String?
-    let address: String?
-    let orcaSessionId: String?
-    let paneKey: String?
-    let activityStatus: String?
-    let activityUnread: Bool
-    let activityTitle: String?
-    let stateStartedAt: TimeInterval?
-    let updatedAt: TimeInterval?
+enum NotchOrcaJumpAction: Equatable {
+    case terminalSwitch(handle: String)
+    case worktreeActivate(worktreeId: String)
+    case openAppOnly
 
-    init(
-        id: String,
-        state: String,
-        agentType: String?,
-        prompt: String?,
-        taskTitle: String?,
-        displayName: String?,
-        conversationName: String?,
-        toolName: String?,
-        toolInput: String? = nil,
-        lastAssistantMessage: String?,
-        address: String?,
-        orcaSessionId: String?,
-        paneKey: String? = nil,
-        activityStatus: String?,
-        activityUnread: Bool,
-        activityTitle: String?,
-        stateStartedAt: TimeInterval? = nil,
-        updatedAt: TimeInterval?
-    ) {
-        self.id = id
-        self.state = state
-        self.agentType = agentType
-        self.prompt = prompt
-        self.taskTitle = taskTitle
-        self.displayName = displayName
-        self.conversationName = conversationName
-        self.toolName = toolName
-        self.toolInput = toolInput
-        self.lastAssistantMessage = lastAssistantMessage
-        self.address = address
-        self.orcaSessionId = orcaSessionId
-        self.paneKey = paneKey
-        self.activityStatus = activityStatus
-        self.activityUnread = activityUnread
-        self.activityTitle = activityTitle
-        self.stateStartedAt = stateStartedAt
-        self.updatedAt = updatedAt
-    }
-
-    var effectiveState: NotchOrcaTaskState {
-        NotchOrcaSupport.classifyState(
-            primary: state,
-            secondary: activityStatus,
-            unread: activityUnread,
-            needsYouCount: 0
-        )
-    }
-
-    var jumpHandle: String? {
-        if let address = NotchOrcaSupport.trimmed(address) {
-            return address
+    var isPrecise: Bool {
+        switch self {
+        case .terminalSwitch, .worktreeActivate:
+            return true
+        case .openAppOnly:
+            return false
         }
-        if let sessionId = NotchOrcaSupport.trimmed(orcaSessionId) {
-            return sessionId.hasPrefix("orca_session_id:") ? sessionId : "orca_session_id:\(sessionId)"
-        }
-        if let paneKey = NotchOrcaSupport.trimmed(paneKey) {
-            return paneKey
-        }
-        return nil
-    }
-
-    var formattedAgentType: String? {
-        guard let raw = NotchOrcaSupport.trimmed(agentType) else { return nil }
-        switch raw.lowercased() {
-        case "claude", "claude-code", "claudecode": return "Claude"
-        case "codex": return "Codex"
-        case "antigravity", "agy": return "Antigravity"
-        case "gemini": return "Gemini"
-        case "opencode": return "OpenCode"
-        case "cursor": return "Cursor"
-        default: return raw
-        }
-    }
-
-    var sessionTitle: String {
-        NotchOrcaSupport.condensed(displayName, limit: 64)
-            ?? NotchOrcaSupport.condensed(taskTitle, limit: 64)
-            ?? NotchOrcaSupport.condensed(conversationName, limit: 64)
-            ?? NotchOrcaSupport.condensed(activityTitle, limit: 64)
-            ?? formattedAgentType
-            ?? id
-    }
-
-    var sessionSubtitle: String {
-        let reply = NotchOrcaSupport.condensed(lastAssistantMessage, limit: 96)
-        let input = NotchOrcaSupport.condensed(toolInput, limit: 72)
-        let promptSummary = NotchOrcaSupport.condensed(prompt, limit: 96)
-        if effectiveState == .working, let tool = NotchOrcaSupport.trimmed(toolName) {
-            if let detail = reply ?? input, !detail.isEmpty {
-                return "\(tool) · \(detail)"
-            }
-            return tool
-        }
-        if let reply, !reply.isEmpty {
-            return reply
-        }
-        if let promptSummary, promptSummary != sessionTitle {
-            return promptSummary
-        }
-        return ""
-    }
-
-    var workingReferenceTime: TimeInterval? {
-        stateStartedAt ?? updatedAt
-    }
-
-    var activityReferenceTime: TimeInterval? {
-        updatedAt ?? stateStartedAt
     }
 }
 
-struct NotchOrcaWorkspaceItem: Equatable, Identifiable {
+/// Flat task entry shown in the Orca notch dashboard (no nested sub-sessions).
+struct NotchOrcaTask: Equatable, Identifiable {
     let id: String
     let worktreeId: String
     let workspaceKind: String
-    let displayName: String
+    let title: String
+    let subtitle: String
+    let sourceLabel: String?
     let repo: String?
     let branch: String?
-    let bot: String?
-    let status: String
-    let sidebarStatus: String?
-    let unread: Bool
-    let needsYouCount: Int
-    let lastActivityAt: TimeInterval?
-    let createdAt: TimeInterval?
-    let lastOutputAt: TimeInterval?
     let linkedPR: NotchOrcaLinkedPR?
-    let agents: [NotchOrcaAgent]
+    let agentType: String?
+    let toolName: String?
+    let state: NotchOrcaTaskState
+    let workingStartedAt: TimeInterval?
+    let lastActivityAt: TimeInterval?
+    let jumpAction: NotchOrcaJumpAction
+    let fallbackWorktreeId: String?
 
     init(
         id: String,
         worktreeId: String,
-        workspaceKind: String,
-        displayName: String,
-        repo: String?,
-        branch: String?,
-        bot: String?,
-        status: String,
-        sidebarStatus: String?,
-        unread: Bool,
-        needsYouCount: Int,
-        lastActivityAt: TimeInterval?,
-        createdAt: TimeInterval? = nil,
-        lastOutputAt: TimeInterval? = nil,
+        workspaceKind: String = "git",
+        title: String,
+        subtitle: String = "",
+        sourceLabel: String? = nil,
+        repo: String? = nil,
+        branch: String? = nil,
         linkedPR: NotchOrcaLinkedPR? = nil,
-        agents: [NotchOrcaAgent]
+        agentType: String? = nil,
+        toolName: String? = nil,
+        state: NotchOrcaTaskState,
+        workingStartedAt: TimeInterval? = nil,
+        lastActivityAt: TimeInterval? = nil,
+        jumpAction: NotchOrcaJumpAction = .openAppOnly,
+        fallbackWorktreeId: String? = nil
     ) {
         self.id = id
         self.worktreeId = worktreeId
         self.workspaceKind = workspaceKind
-        self.displayName = displayName
+        self.title = title
+        self.subtitle = subtitle
+        self.sourceLabel = sourceLabel
         self.repo = repo
         self.branch = branch
-        self.bot = bot
-        self.status = status
-        self.sidebarStatus = sidebarStatus
-        self.unread = unread
-        self.needsYouCount = needsYouCount
-        self.lastActivityAt = lastActivityAt
-        self.createdAt = createdAt
-        self.lastOutputAt = lastOutputAt
         self.linkedPR = linkedPR
-        self.agents = agents
+        self.agentType = agentType
+        self.toolName = toolName
+        self.state = state
+        self.workingStartedAt = workingStartedAt
+        self.lastActivityAt = lastActivityAt
+        self.jumpAction = jumpAction
+        self.fallbackWorktreeId = fallbackWorktreeId
     }
 
     var isFolderWorkspace: Bool {
         workspaceKind.lowercased() == "folder-workspace"
     }
 
-    var sortedAgents: [NotchOrcaAgent] {
-        agents.sorted { lhs, rhs in
-            if lhs.effectiveState != rhs.effectiveState {
-                return lhs.effectiveState < rhs.effectiveState
-            }
-            let lTime = lhs.activityReferenceTime ?? -1
-            let rTime = rhs.activityReferenceTime ?? -1
-            if lTime != rTime { return lTime > rTime }
-            return lhs.id < rhs.id
-        }
+    var groupKind: NotchOrcaGroupKind {
+        state.groupKind
     }
 
-    var primaryAgent: NotchOrcaAgent? {
-        sortedAgents.first
+    var isPreciseJump: Bool {
+        jumpAction.isPrecise
     }
 
-    var workingAgentCount: Int {
-        agents.filter { $0.effectiveState == .working }.count
-    }
-
-    var effectiveState: NotchOrcaTaskState {
-        let workspaceState = NotchOrcaSupport.classifyState(
-            primary: status,
-            secondary: sidebarStatus,
-            unread: unread,
-            needsYouCount: needsYouCount
-        )
-        if let agentState = primaryAgent?.effectiveState {
-            return min(workspaceState, agentState)
-        }
-        return workspaceState
-    }
-
-    var needsAttention: Bool {
-        effectiveState == .needsYou
-            || effectiveState == .unread
-            || needsYouCount > 0
-            || unread
-            || agents.contains { $0.activityUnread || $0.effectiveState == .needsYou }
-    }
-
-    var headlineTitle: String {
-        let baseTitle = NotchOrcaSupport.trimmed(displayName)
-            ?? NotchOrcaSupport.trimmed(bot)
-            ?? NotchOrcaSupport.trimmed(repo)
-            ?? worktreeId
-        guard !isFolderWorkspace,
-              let cleanDisplay = NotchOrcaSupport.trimmed(displayName),
-              let cleanRepo = NotchOrcaSupport.trimmed(repo),
-              !cleanDisplay.localizedCaseInsensitiveContains(cleanRepo) else {
-            return baseTitle
-        }
-        return "\(cleanRepo) · \(cleanDisplay)"
-    }
-
-    var agentBadge: String? {
-        primaryAgent?.formattedAgentType
-    }
-
-    var jumpHandle: String? {
-        if let handle = primaryAgent?.jumpHandle {
-            return handle
-        }
-        return sortedAgents.compactMap(\.jumpHandle).first
-    }
-
-    var cleanBranch: String? {
-        guard let raw = NotchOrcaSupport.trimmed(branch) else { return nil }
-        if raw.hasPrefix("refs/heads/") {
-            return String(raw.dropFirst("refs/heads/".count))
-        }
-        return raw
-    }
-
-    var workingStartedAt: TimeInterval? {
-        let workingStarts = agents
-            .filter { $0.effectiveState == .working }
-            .compactMap(\.workingReferenceTime)
-        if let earliest = workingStarts.min() {
-            return earliest
-        }
-        return primaryAgent?.workingReferenceTime ?? lastActivityAt ?? lastOutputAt ?? createdAt
-    }
-
-    var effectiveActivityAt: TimeInterval? {
-        lastActivityAt ?? lastOutputAt ?? primaryAgent?.activityReferenceTime ?? createdAt
-    }
-
-    var subtitleText: String {
-        if let agent = primaryAgent {
-            let summary = NotchOrcaSupport.condensed(agent.taskTitle)
-                ?? NotchOrcaSupport.condensed(agent.activityTitle)
-                ?? NotchOrcaSupport.condensed(agent.lastAssistantMessage)
-                ?? NotchOrcaSupport.condensed(agent.prompt)
-            if agent.effectiveState == .working, let tool = NotchOrcaSupport.trimmed(agent.toolName) {
-                if let summary, !summary.isEmpty {
-                    return "\(tool) · \(summary)"
-                }
-                return tool
-            }
-            if let summary, !summary.isEmpty {
-                return summary
-            }
-        }
-        if let branch = cleanBranch, let repo = NotchOrcaSupport.trimmed(repo), repo != headlineTitle {
-            return "\(repo) · \(branch)"
-        }
-        return cleanBranch ?? NotchOrcaSupport.trimmed(repo) ?? ""
+    var hasMetadata: Bool {
+        sourceLabel != nil || branch != nil || linkedPR != nil || agentType != nil
     }
 
     var tooltipDetail: String {
         var parts: [String] = []
-        if let repo = NotchOrcaSupport.trimmed(repo), !repo.isEmpty {
+        if let sourceLabel, !sourceLabel.isEmpty {
+            parts.append(sourceLabel)
+        } else if let repo = NotchOrcaSupport.trimmed(repo), !repo.isEmpty {
             parts.append(repo)
         }
-        if let branch = cleanBranch, !branch.isEmpty {
+        if let branch, !branch.isEmpty {
             parts.append(branch)
         }
-        if let pr = linkedPR {
-            parts.append(pr.badgeText)
+        if let linkedPR {
+            parts.append(linkedPR.badgeText)
         }
-        if let badge = agentBadge {
-            parts.append(badge)
+        if let agentType, !agentType.isEmpty {
+            parts.append(agentType)
         }
-        if let tool = NotchOrcaSupport.trimmed(primaryAgent?.toolName), effectiveState == .working {
+        if state == .working, let tool = NotchOrcaSupport.trimmed(toolName) {
             parts.append(tool)
-        }
-        if workingAgentCount > 1 {
-            parts.append("\(workingAgentCount) active")
         }
         return parts.joined(separator: " · ")
     }
 }
 
 struct NotchOrcaSummary: Equatable {
-    let workingCount: Int
     let attentionCount: Int
+    let workingCount: Int
+    let recentCount: Int
     let totalActiveCount: Int
     let compactElapsedText: String?
 
     init(
-        workingCount: Int,
         attentionCount: Int,
-        totalActiveCount: Int,
+        workingCount: Int,
+        recentCount: Int = 0,
+        totalActiveCount: Int? = nil,
         compactElapsedText: String? = nil
     ) {
-        self.workingCount = workingCount
         self.attentionCount = attentionCount
-        self.totalActiveCount = totalActiveCount
+        self.workingCount = workingCount
+        self.recentCount = recentCount
+        self.totalActiveCount = totalActiveCount ?? (attentionCount + workingCount + recentCount)
         self.compactElapsedText = compactElapsedText
     }
 
     static let empty = NotchOrcaSummary(
-        workingCount: 0,
         attentionCount: 0,
+        workingCount: 0,
+        recentCount: 0,
         totalActiveCount: 0,
         compactElapsedText: nil
     )
@@ -474,7 +279,7 @@ struct NotchOrcaSnapshot: Equatable {
     }
 
     let connection: ConnectionState
-    let items: [NotchOrcaWorkspaceItem]
+    let items: [NotchOrcaTask]
     let summary: NotchOrcaSummary
     let cliPath: String?
     let updatedAt: Date?
@@ -491,50 +296,34 @@ struct NotchOrcaSnapshot: Equatable {
 struct NotchOrcaLayoutKey: Equatable {
     struct ItemSignature: Equatable {
         let id: String
-        let effectiveState: NotchOrcaTaskState
-        let needsAttention: Bool
+        let groupKind: NotchOrcaGroupKind
+        let hasSubtitle: Bool
         let hasMetadata: Bool
-        let subtitle: String
-        let subsessionSubtitles: [String]
     }
 
     let connection: NotchOrcaSnapshot.ConnectionState
     let viewMode: NotchOrcaViewMode
     let filter: NotchOrcaFilter
-    let expandedWorkspaceIDs: Set<String>
     let items: [ItemSignature]
 
     init(
         snapshot: NotchOrcaSnapshot,
         filter: NotchOrcaFilter,
-        viewMode: NotchOrcaViewMode,
-        expandedWorkspaceIDs: Set<String>
+        viewMode: NotchOrcaViewMode
     ) {
         self.connection = snapshot.connection
         self.viewMode = viewMode
         self.filter = filter
         let filtered = NotchOrcaSupport.filterItems(snapshot.items, by: filter)
-        let visibleIDs = Set(filtered.map(\.id))
-        let visibleExpanded = expandedWorkspaceIDs.intersection(visibleIDs)
-        self.expandedWorkspaceIDs = visibleExpanded
         self.items = filtered.map { item in
-            let isExpanded = visibleExpanded.contains(item.id) && item.agents.count > 1
-            return ItemSignature(
+            ItemSignature(
                 id: item.id,
-                effectiveState: item.effectiveState,
-                needsAttention: item.needsAttention,
-                hasMetadata: item.cleanBranch != nil || item.linkedPR != nil || item.agentBadge != nil,
-                subtitle: item.subtitleText,
-                subsessionSubtitles: isExpanded ? item.sortedAgents.map(\.sessionSubtitle) : []
+                groupKind: item.groupKind,
+                hasSubtitle: !item.subtitle.isEmpty,
+                hasMetadata: item.hasMetadata
             )
         }
     }
-}
-
-enum NotchOrcaJumpAction: Equatable {
-    case terminalSwitch(handle: String)
-    case worktreeActivate(worktreeId: String)
-    case openAppOnly
 }
 
 enum NotchOrcaParseError: Error, Equatable {
@@ -551,6 +340,11 @@ enum NotchOrcaSupport {
     static let idlePollingInterval: TimeInterval = 15
     static let stripWingRange: ClosedRange<CGFloat> = 44...136
 
+    /// A `working` agent with no activity update for longer than this is treated as stale `.idle`.
+    static let workingFreshnessThreshold: TimeInterval = 30 * 60
+    /// Maximum number of recent done/idle sessions kept per bot folder-workspace within a time window.
+    static let maxRecentBotSessions: Int = 2
+
     // Layout metrics matching NotchOrcaView for adaptive island height calculation.
     static let headerBarHeight: CGFloat = 26
     static let headerSpacing: CGFloat = 8
@@ -558,15 +352,15 @@ enum NotchOrcaSupport {
     static let groupHeaderHeight: CGFloat = 14
     static let groupHeaderSpacing: CGFloat = 5
     static let groupSpacing: CGFloat = 10
-    static let boardRowSpacing: CGFloat = 6
-    static let listRowSpacing: CGFloat = 4
+    static let streamRowSpacing: CGFloat = 5
+    static let gridRowSpacing: CGFloat = 6
+    static let gridCardHeight: CGFloat = 66
     static let bottomPadding: CGFloat = 4
 
     static func contentHeight(
         snapshot: NotchOrcaSnapshot,
         filter: NotchOrcaFilter,
-        viewMode: NotchOrcaViewMode,
-        expandedWorkspaceIDs: Set<String>
+        viewMode: NotchOrcaViewMode
     ) -> CGFloat {
         switch snapshot.connection {
         case .loading where snapshot.items.isEmpty:
@@ -581,104 +375,50 @@ enum NotchOrcaSupport {
             guard !filtered.isEmpty else { return 0 }
             let bodyHeight: CGFloat
             switch viewMode {
-            case .board:
-                bodyHeight = boardBodyHeight(items: filtered, expandedWorkspaceIDs: expandedWorkspaceIDs)
-            case .list:
-                bodyHeight = listBodyHeight(items: filtered, expandedWorkspaceIDs: expandedWorkspaceIDs)
+            case .stream:
+                bodyHeight = streamBodyHeight(items: filtered)
+            case .grid:
+                bodyHeight = gridBodyHeight(items: filtered)
             }
             return ceil(headerBarHeight + headerSpacing + bodyHeight)
         }
     }
 
-    private static func boardBodyHeight(
-        items: [NotchOrcaWorkspaceItem],
-        expandedWorkspaceIDs: Set<String>
-    ) -> CGFloat {
+    private static func streamBodyHeight(items: [NotchOrcaTask]) -> CGFloat {
         let groups = groupItems(items)
         guard !groups.isEmpty else { return 0 }
         var total: CGFloat = 0
         for (groupIndex, group) in groups.enumerated() {
             if groupIndex > 0 { total += groupSpacing }
             total += groupHeaderHeight + groupHeaderSpacing
-            var rowCount = 0
-            var index = 0
-            while index < group.items.count {
-                let left = cardHeight(
-                    for: group.items[index],
-                    isExpanded: expandedWorkspaceIDs.contains(group.items[index].id)
-                )
-                let right: CGFloat
-                if index + 1 < group.items.count {
-                    right = cardHeight(
-                        for: group.items[index + 1],
-                        isExpanded: expandedWorkspaceIDs.contains(group.items[index + 1].id)
-                    )
-                } else {
-                    right = 0
-                }
-                if rowCount > 0 { total += boardRowSpacing }
-                total += max(left, right)
-                rowCount += 1
-                index += 2
+            for (index, item) in group.items.enumerated() {
+                if index > 0 { total += streamRowSpacing }
+                total += streamRowHeight(for: item)
             }
         }
         return total + bottomPadding
     }
 
-    private static func listBodyHeight(
-        items: [NotchOrcaWorkspaceItem],
-        expandedWorkspaceIDs: Set<String>
-    ) -> CGFloat {
-        guard !items.isEmpty else { return 0 }
+    private static func gridBodyHeight(items: [NotchOrcaTask]) -> CGFloat {
+        let groups = groupItems(items)
+        guard !groups.isEmpty else { return 0 }
         var total: CGFloat = 0
-        for (index, item) in items.enumerated() {
-            if index > 0 { total += listRowSpacing }
-            total += rowHeight(for: item, isExpanded: expandedWorkspaceIDs.contains(item.id))
+        for (groupIndex, group) in groups.enumerated() {
+            if groupIndex > 0 { total += groupSpacing }
+            total += groupHeaderHeight + groupHeaderSpacing
+            let rows = (group.items.count + 1) / 2
+            if rows > 0 {
+                total += CGFloat(rows) * gridCardHeight + CGFloat(rows - 1) * gridRowSpacing
+            }
         }
         return total + bottomPadding
     }
 
-    private static func cardHeight(for item: NotchOrcaWorkspaceItem, isExpanded: Bool) -> CGFloat {
-        // Vertical padding (7 * 2) + title line (~15).
-        var height: CGFloat = 14 + 15
-        let hasMetadata = item.cleanBranch != nil || item.linkedPR != nil || item.agentBadge != nil
-        if hasMetadata {
-            height += 4 + 15
-        }
-        if !item.subtitleText.isEmpty {
-            let estimatedLines: CGFloat = item.subtitleText.count > 28 ? 2 : 1
-            height += 4 + (estimatedLines * 13.5)
-        }
-        if isExpanded && item.agents.count > 1 {
-            height += expandedSubsessionsHeight(for: item, outerSpacing: 5)
-        }
-        return height
-    }
-
-    private static func rowHeight(for item: NotchOrcaWorkspaceItem, isExpanded: Bool) -> CGFloat {
-        // Vertical padding (6 * 2) + title/chips line (~16).
-        var height: CGFloat = 12 + 16
-        if !item.subtitleText.isEmpty {
-            height += 2 + 13.5
-        }
-        if isExpanded && item.agents.count > 1 {
-            height += expandedSubsessionsHeight(for: item, outerSpacing: 4)
-        }
-        return height
-    }
-
-    private static func expandedSubsessionsHeight(
-        for item: NotchOrcaWorkspaceItem,
-        outerSpacing: CGFloat
-    ) -> CGFloat {
-        let agents = item.sortedAgents
-        guard agents.count > 1 else { return 0 }
-        // outerSpacing + Divider (1) + outerSpacing
-        var height: CGFloat = outerSpacing * 2 + 1
-        for (index, agent) in agents.enumerated() {
-            if index > 0 { height += 3 }
-            // padding(.vertical, 4) * 2 + title (13) + optional subtitle (1.5 + 12)
-            height += agent.sessionSubtitle.isEmpty ? 21 : 34.5
+    private static func streamRowHeight(for item: NotchOrcaTask) -> CGFloat {
+        // Vertical padding (7 * 2) + title line (~16).
+        var height: CGFloat = 14 + 16
+        if !item.subtitle.isEmpty {
+            height += 2.5 + 14
         }
         return height
     }
@@ -725,29 +465,19 @@ enum NotchOrcaSupport {
         return !clean.lowercased().hasPrefix("orca_session_id:")
     }
 
-    static func fallbackWorktreeId(for item: NotchOrcaWorkspaceItem) -> String? {
-        guard !item.isFolderWorkspace, let worktreeId = trimmed(item.worktreeId) else { return nil }
-        return worktreeId
-    }
-
-    static func jumpAction(for item: NotchOrcaWorkspaceItem) -> NotchOrcaJumpAction {
-        if let handle = item.jumpHandle, isTerminalHandle(handle) {
-            return .terminalSwitch(handle: handle)
+    static func resolveJumpAction(
+        handle: String?,
+        worktreeId: String,
+        isFolderWorkspace: Bool
+    ) -> (action: NotchOrcaJumpAction, fallbackWorktreeId: String?) {
+        let fallback = isFolderWorkspace ? nil : trimmed(worktreeId)
+        if let handle = trimmed(handle), isTerminalHandle(handle) {
+            return (.terminalSwitch(handle: handle), fallback)
         }
-        if let worktreeId = fallbackWorktreeId(for: item) {
-            return .worktreeActivate(worktreeId: worktreeId)
+        if let fallback {
+            return (.worktreeActivate(worktreeId: fallback), fallback)
         }
-        return .openAppOnly
-    }
-
-    static func jumpAction(for agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) -> NotchOrcaJumpAction {
-        if let handle = agent.jumpHandle, isTerminalHandle(handle) {
-            return .terminalSwitch(handle: handle)
-        }
-        if let worktreeId = fallbackWorktreeId(for: item) {
-            return .worktreeActivate(worktreeId: worktreeId)
-        }
-        return .openAppOnly
+        return (.openAppOnly, nil)
     }
 
     static func cliArguments(for action: NotchOrcaJumpAction) -> [String] {
@@ -761,44 +491,59 @@ enum NotchOrcaSupport {
         }
     }
 
-    static func summarize(_ items: [NotchOrcaWorkspaceItem], now: Date = Date()) -> NotchOrcaSummary {
-        let workingItems = items.filter { $0.effectiveState == .working }
-        let attention = items.filter { $0.needsAttention }.count
+    static func summarize(_ items: [NotchOrcaTask], now: Date = Date()) -> NotchOrcaSummary {
+        var attentionCount = 0
+        var workingItems: [NotchOrcaTask] = []
+        var recentCount = 0
+
+        for item in items {
+            switch item.groupKind {
+            case .attention:
+                attentionCount += 1
+            case .running:
+                workingItems.append(item)
+            case .recent:
+                recentCount += 1
+            }
+        }
+
         let earliestWorkingStart = workingItems.compactMap(\.workingStartedAt).min()
         let compactElapsed = workingItems.isEmpty
             ? nil
             : formatCompactElapsed(since: earliestWorkingStart, now: now)
+
         return NotchOrcaSummary(
+            attentionCount: attentionCount,
             workingCount: workingItems.count,
-            attentionCount: attention,
+            recentCount: recentCount,
             totalActiveCount: items.count,
             compactElapsedText: compactElapsed
         )
     }
 
-    static func filterItems(_ items: [NotchOrcaWorkspaceItem], by filter: NotchOrcaFilter) -> [NotchOrcaWorkspaceItem] {
+    static func filterItems(_ items: [NotchOrcaTask], by filter: NotchOrcaFilter) -> [NotchOrcaTask] {
         switch filter {
         case .all:
             return items
-        case .running:
-            return items.filter { $0.effectiveState == .working }
         case .attention:
-            return items.filter { $0.needsAttention }
+            return items.filter { $0.groupKind == .attention }
+        case .running:
+            return items.filter { $0.groupKind == .running }
         }
     }
 
-    static func groupItems(_ items: [NotchOrcaWorkspaceItem]) -> [NotchOrcaTaskGroup] {
+    static func groupItems(_ items: [NotchOrcaTask]) -> [NotchOrcaTaskGroup] {
         let sorted = sortItems(items)
-        let running = sorted.filter { $0.effectiveState == .working }
-        let attention = sorted.filter { $0.effectiveState != .working && $0.needsAttention }
-        let recent = sorted.filter { $0.effectiveState != .working && !$0.needsAttention }
+        let attention = sorted.filter { $0.groupKind == .attention }
+        let running = sorted.filter { $0.groupKind == .running }
+        let recent = sorted.filter { $0.groupKind == .recent }
 
         var groups: [NotchOrcaTaskGroup] = []
-        if !running.isEmpty {
-            groups.append(NotchOrcaTaskGroup(kind: .running, items: running))
-        }
         if !attention.isEmpty {
             groups.append(NotchOrcaTaskGroup(kind: .attention, items: attention))
+        }
+        if !running.isEmpty {
+            groups.append(NotchOrcaTaskGroup(kind: .running, items: running))
         }
         if !recent.isEmpty {
             groups.append(NotchOrcaTaskGroup(kind: .recent, items: recent))
@@ -806,19 +551,16 @@ enum NotchOrcaSupport {
         return groups
     }
 
-    static func sortItems(_ items: [NotchOrcaWorkspaceItem]) -> [NotchOrcaWorkspaceItem] {
+    static func sortItems(_ items: [NotchOrcaTask]) -> [NotchOrcaTask] {
         items.sorted { lhs, rhs in
-            if lhs.effectiveState != rhs.effectiveState {
-                return lhs.effectiveState < rhs.effectiveState
+            if lhs.state != rhs.state {
+                return lhs.state < rhs.state
             }
-            if lhs.needsAttention != rhs.needsAttention {
-                return lhs.needsAttention && !rhs.needsAttention
-            }
-            let lTime = lhs.effectiveActivityAt ?? -1
-            let rTime = rhs.effectiveActivityAt ?? -1
+            let lTime = lhs.lastActivityAt ?? -1
+            let rTime = rhs.lastActivityAt ?? -1
             if lTime != rTime { return lTime > rTime }
-            let nameOrder = lhs.headlineTitle.localizedCaseInsensitiveCompare(rhs.headlineTitle)
-            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
             return lhs.id < rhs.id
         }
     }
@@ -835,7 +577,6 @@ enum NotchOrcaSupport {
     static func parseTimestamp(_ value: Any?, field: String? = nil) -> TimeInterval? {
         guard let value, !(value is NSNull) else { return nil }
         if let number = value as? NSNumber {
-            // Reject booleans bridged as NSNumber.
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 logInvalidTimestamp(value, field: field)
                 return nil
@@ -948,7 +689,200 @@ enum NotchOrcaSupport {
         return formatter.string(from: date)
     }
 
-    static func parseWorktreesJSON(_ data: Data) -> Result<[NotchOrcaWorkspaceItem], NotchOrcaParseError> {
+    // MARK: - Text Sanitization
+
+    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]+\)"#)
+    private static let headingPrefixRegex = try? NSRegularExpression(pattern: #"(?m)^\s{0,3}#{1,6}\s+"#)
+    private static let listOrQuotePrefixRegex = try? NSRegularExpression(pattern: #"(?m)^\s*(?:[-*+]\s+|>\s+)"#)
+    private static let toolPrefixRegex = try? NSRegularExpression(
+        pattern: #"^(?:shell|execute|bash|zsh|sh|read_file|edit_file|write_file|run_command|grep|grep_search|find_by_name|list_dir|glob|search|web_search|search_web|apply_patch|view_file|multi_replace_file_content|replace_file_content|terminal|command)\s*[·•:]\s+"#,
+        options: [.caseInsensitive]
+    )
+
+    static func sanitizeText(_ value: String?, limit: Int = 96) -> String? {
+        guard var text = trimmed(value) else { return nil }
+
+        // Strip Orca worker preamble if raw prompt text is passed in.
+        if let taskRange = text.range(of: "=== TASK ===") {
+            let after = text[taskRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !after.isEmpty {
+                text = after
+            }
+        }
+
+        // Convert markdown links [label](target) -> label.
+        if let regex = markdownLinkRegex {
+            let nsRange = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: nsRange, withTemplate: "$1")
+        }
+
+        // Remove markdown headings / list bullets / blockquote markers at line starts.
+        if let regex = headingPrefixRegex {
+            let nsRange = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: nsRange, withTemplate: "")
+        }
+        if let regex = listOrQuotePrefixRegex {
+            let nsRange = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: nsRange, withTemplate: "")
+        }
+
+        // Remove inline markdown noise.
+        text = text
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "~~", with: "")
+            .replacingOccurrences(of: "`", with: "")
+
+        // Collapse whitespace/newlines into a clean single line.
+        text = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        // Strip internal tool-call prefix noise (e.g. "shell · ", "execute · ", "read_file · ").
+        if let regex = toolPrefixRegex {
+            let nsRange = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: nsRange, withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Strip leading scattered emoji / decorative pictographs.
+        text = stripLeadingEmojiNoise(text)
+        guard !text.isEmpty else { return nil }
+
+        if text.count <= limit {
+            return text
+        }
+        return String(text.prefix(max(1, limit - 1))) + "…"
+    }
+
+    static func extractTopic(from value: String?, limit: Int = 56) -> String? {
+        guard var raw = trimmed(value) else { return nil }
+        if let taskRange = raw.range(of: "=== TASK ===") {
+            let after = raw[taskRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !after.isEmpty {
+                raw = after
+            }
+        }
+        let firstNonEmptyLine = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? raw
+
+        guard let clean = sanitizeText(firstNonEmptyLine, limit: 200) else { return nil }
+
+        // If the first sentence ends cleanly within a reasonable length, prefer it as the headline.
+        let terminators: Set<Character> = ["。", "！", "？"]
+        if let idx = clean.firstIndex(where: { terminators.contains($0) }) {
+            let candidate = String(clean[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if candidate.count >= 4 {
+                if candidate.count <= limit { return candidate }
+                return String(candidate.prefix(max(1, limit - 1))) + "…"
+            }
+        }
+        if clean.count <= limit { return clean }
+        return String(clean.prefix(max(1, limit - 1))) + "…"
+    }
+
+    private static func stripLeadingEmojiNoise(_ text: String) -> String {
+        var scalars = text.unicodeScalars[...]
+        while let first = scalars.first {
+            if isLeadingDecorativeScalar(first) {
+                scalars = scalars.dropFirst()
+            } else {
+                break
+            }
+        }
+        return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isLeadingDecorativeScalar(_ scalar: Unicode.Scalar) -> Bool {
+        if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            return true
+        }
+        // Variation selectors & zero-width joiner used in emoji sequences.
+        if scalar.value == 0xFE0E || scalar.value == 0xFE0F || scalar.value == 0x200D {
+            return true
+        }
+        // Never strip ASCII digits/symbols (0-9, #, *) even though Unicode marks them isEmoji.
+        if scalar.isASCII {
+            return false
+        }
+        if scalar.properties.isEmojiPresentation || scalar.properties.isEmoji {
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Flat Task Parsing
+
+    private struct RawAgent {
+        let id: String
+        let state: String
+        let agentType: String?
+        let prompt: String?
+        let taskTitle: String?
+        let displayName: String?
+        let conversationName: String?
+        let toolName: String?
+        let toolInput: String?
+        let lastAssistantMessage: String?
+        let handle: String?
+        let activityStatus: String?
+        let activityUnread: Bool
+        let activityTitle: String?
+        let stateStartedAt: TimeInterval?
+        let updatedAt: TimeInterval?
+
+        var formattedAgentType: String? {
+            guard let raw = NotchOrcaSupport.trimmed(agentType) else { return nil }
+            switch raw.lowercased() {
+            case "claude", "claude-code", "claudecode": return "Claude"
+            case "codex": return "Codex"
+            case "antigravity", "agy": return "Antigravity"
+            case "gemini": return "Gemini"
+            case "opencode": return "OpenCode"
+            case "cursor": return "Cursor"
+            default: return raw
+            }
+        }
+    }
+
+    private struct RawWorktree {
+        let worktreeId: String
+        let workspaceKind: String
+        let isArchived: Bool
+        let displayName: String
+        let repo: String?
+        let branch: String?
+        let bot: String?
+        let status: String
+        let sidebarStatus: String?
+        let unread: Bool
+        let needsYouCount: Int
+        let lastActivityAt: TimeInterval?
+        let lastOutputAt: TimeInterval?
+        let linkedPR: NotchOrcaLinkedPR?
+        let agents: [RawAgent]
+
+        var isFolderWorkspace: Bool {
+            workspaceKind.lowercased() == "folder-workspace"
+        }
+
+        var cleanBranch: String? {
+            guard let raw = NotchOrcaSupport.trimmed(branch) else { return nil }
+            if raw.hasPrefix("refs/heads/") {
+                return String(raw.dropFirst("refs/heads/".count))
+            }
+            return raw
+        }
+    }
+
+    static func parseWorktreesJSON(
+        _ data: Data,
+        window: NotchOrcaTimeWindow? = nil,
+        now: Date = Date()
+    ) -> Result<[NotchOrcaTask], NotchOrcaParseError> {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return .failure(.invalidJSON)
         }
@@ -962,97 +896,452 @@ enum NotchOrcaSupport {
             return .failure(.missingWorktrees)
         }
 
-        var items: [NotchOrcaWorkspaceItem] = []
-        items.reserveCapacity(rawWorktrees.count)
+        var tasks: [NotchOrcaTask] = []
+        tasks.reserveCapacity(rawWorktrees.count)
 
         for raw in rawWorktrees {
-            guard let worktreeId = trimmed(raw["worktreeId"] as? String) else { continue }
-            let isArchived = (raw["isArchived"] as? Bool) ?? false
-            let workspaceKind = trimmed(raw["workspaceKind"] as? String) ?? "git"
-            let displayName = trimmed(raw["displayName"] as? String)
-                ?? trimmed(raw["bot"] as? String)
-                ?? trimmed(raw["repo"] as? String)
-                ?? worktreeId
-            let repo = trimmed(raw["repo"] as? String)
-            let branch = trimmed(raw["branch"] as? String)
-            let bot = trimmed(raw["bot"] as? String)
-            let status = trimmed(raw["status"] as? String) ?? "inactive"
-            let sidebarStatus = trimmed(raw["sidebarStatus"] as? String)
-            let unread = (raw["unread"] as? Bool) ?? false
-            let lastActivityAt = parseTimestamp(raw["lastActivityAt"], field: "worktree.lastActivityAt")
-            let createdAt = parseTimestamp(raw["createdAt"], field: "worktree.createdAt")
-            let lastOutputAt = parseTimestamp(raw["lastOutputAt"], field: "worktree.lastOutputAt")
-            let linkedPR = parseLinkedPR(raw["linkedPR"])
-            let needsYouCount = countNeedsYou(in: raw["linkedItems"] as? [[String: Any]] ?? [])
-            let rawAgents = raw["agents"] as? [[String: Any]] ?? []
-            let agents = rawAgents.enumerated().map { index, agentRaw in
-                parseAgent(agentRaw, fallbackID: "\(worktreeId)#\(index)")
-            }
-
-            let item = NotchOrcaWorkspaceItem(
-                id: worktreeId,
-                worktreeId: worktreeId,
-                workspaceKind: workspaceKind,
-                displayName: displayName,
-                repo: repo,
-                branch: branch,
-                bot: bot,
-                status: status,
-                sidebarStatus: sidebarStatus,
-                unread: unread,
-                needsYouCount: needsYouCount,
-                lastActivityAt: lastActivityAt,
-                createdAt: createdAt,
-                lastOutputAt: lastOutputAt,
-                linkedPR: linkedPR,
-                agents: agents
-            )
-            if isArchived && item.effectiveState != .working && !item.needsAttention {
-                continue
-            }
-            items.append(item)
+            guard let worktree = parseRawWorktree(raw) else { continue }
+            let extracted = flattenWorktree(worktree, window: window, now: now)
+            tasks.append(contentsOf: extracted)
         }
 
-        return .success(sortItems(items))
+        return .success(sortItems(tasks))
     }
 
-    static func classifyState(
-        primary: String?,
-        secondary: String?,
-        unread: Bool,
-        needsYouCount: Int
-    ) -> NotchOrcaTaskState {
-        let states = [primary, secondary].compactMap { trimmed($0)?.lowercased() }
-        if states.contains(where: isWorkingKeyword) {
-            return .working
+    private static func parseRawWorktree(_ raw: [String: Any]) -> RawWorktree? {
+        guard let worktreeId = trimmed(raw["worktreeId"] as? String) else { return nil }
+        let isArchived = (raw["isArchived"] as? Bool) ?? false
+        let workspaceKind = trimmed(raw["workspaceKind"] as? String) ?? "git"
+        let displayName = trimmed(raw["displayName"] as? String)
+            ?? trimmed(raw["bot"] as? String)
+            ?? trimmed(raw["repo"] as? String)
+            ?? worktreeId
+        let repo = trimmed(raw["repo"] as? String)
+        let branch = trimmed(raw["branch"] as? String)
+        let bot = trimmed(raw["bot"] as? String)
+        let status = trimmed(raw["status"] as? String) ?? "inactive"
+        let sidebarStatus = trimmed(raw["sidebarStatus"] as? String)
+        let unread = (raw["unread"] as? Bool) ?? false
+        let lastActivityAt = parseTimestamp(raw["lastActivityAt"], field: "worktree.lastActivityAt")
+        let lastOutputAt = parseTimestamp(raw["lastOutputAt"], field: "worktree.lastOutputAt")
+        let linkedPR = parseLinkedPR(raw["linkedPR"])
+        let needsYouCount = countNeedsYou(in: raw["linkedItems"] as? [[String: Any]] ?? [])
+        let rawAgents = raw["agents"] as? [[String: Any]] ?? []
+        let agents = rawAgents.enumerated().map { index, agentRaw in
+            parseRawAgent(agentRaw, fallbackID: "\(worktreeId)#\(index)")
         }
-        if needsYouCount > 0 || states.contains(where: isNeedsYouKeyword) {
+
+        return RawWorktree(
+            worktreeId: worktreeId,
+            workspaceKind: workspaceKind,
+            isArchived: isArchived,
+            displayName: displayName,
+            repo: repo,
+            branch: branch,
+            bot: bot,
+            status: status,
+            sidebarStatus: sidebarStatus,
+            unread: unread,
+            needsYouCount: needsYouCount,
+            lastActivityAt: lastActivityAt,
+            lastOutputAt: lastOutputAt,
+            linkedPR: linkedPR,
+            agents: agents
+        )
+    }
+
+    private static func flattenWorktree(
+        _ worktree: RawWorktree,
+        window: NotchOrcaTimeWindow?,
+        now: Date
+    ) -> [NotchOrcaTask] {
+        if worktree.isFolderWorkspace {
+            return flattenBotWorkspace(worktree, window: window, now: now)
+        }
+        return flattenGitWorktree(worktree, window: window, now: now)
+    }
+
+    private static func flattenGitWorktree(
+        _ worktree: RawWorktree,
+        window: NotchOrcaTimeWindow?,
+        now: Date
+    ) -> [NotchOrcaTask] {
+        // Build candidate tasks from agents, each filtered strictly by the time window.
+        let agentTasks: [NotchOrcaTask] = worktree.agents.compactMap { agent in
+            let activityTime = agent.updatedAt ?? agent.stateStartedAt ?? worktree.lastOutputAt ?? worktree.lastActivityAt
+            guard isWithinWindow(activityTime, window: window, now: now) else { return nil }
+
+            let state = resolveAgentState(
+                agent: agent,
+                workspaceNeedsYouCount: worktree.needsYouCount,
+                workspaceUnread: worktree.unread,
+                worktreeLastOutputAt: worktree.lastOutputAt,
+                worktreeLastActivityAt: worktree.lastActivityAt,
+                now: now
+            )
+            if worktree.isArchived && state != .working && state.groupKind != .attention {
+                return nil
+            }
+
+            let title = gitTaskTitle(worktree: worktree, agent: agent)
+            let subtitle = taskSubtitle(agent: agent, title: title, worktree: worktree)
+            let jump = resolveJumpAction(
+                handle: agent.handle,
+                worktreeId: worktree.worktreeId,
+                isFolderWorkspace: false
+            )
+            let workingStart: TimeInterval? = state == .working
+                ? (agent.stateStartedAt ?? agent.updatedAt ?? worktree.lastOutputAt ?? worktree.lastActivityAt)
+                : nil
+
+            return NotchOrcaTask(
+                id: "\(worktree.worktreeId)::\(agent.id)",
+                worktreeId: worktree.worktreeId,
+                workspaceKind: worktree.workspaceKind,
+                title: title,
+                subtitle: subtitle,
+                sourceLabel: nil,
+                repo: worktree.repo,
+                branch: worktree.cleanBranch,
+                linkedPR: worktree.linkedPR,
+                agentType: agent.formattedAgentType,
+                toolName: agent.toolName,
+                state: state,
+                workingStartedAt: workingStart,
+                lastActivityAt: activityTime,
+                jumpAction: jump.action,
+                fallbackWorktreeId: jump.fallbackWorktreeId
+            )
+        }
+
+        if !agentTasks.isEmpty {
+            let sorted = sortItems(agentTasks)
+            // Keep all genuinely working or attention-needing tasks; otherwise keep the single freshest task for this git worktree.
+            let actionable = sorted.filter { $0.state == .working || $0.groupKind == .attention }
+            if !actionable.isEmpty {
+                return actionable
+            }
+            return Array(sorted.prefix(1))
+        }
+
+        // If the worktree had agents in JSON but all of them were outside the time window,
+        // only fall back to the worktree itself if the worktree's own recent activity is in window
+        // and there are no agents (or workspace-level needsYou/unread is active in window).
+        let workspaceActivity = worktree.lastOutputAt ?? worktree.lastActivityAt
+        guard isWithinWindow(workspaceActivity, window: window, now: now) else {
+            return []
+        }
+
+        let state = resolveWorktreeOnlyState(worktree)
+        if worktree.isArchived && state.groupKind != .attention {
+            return []
+        }
+        if !worktree.agents.isEmpty && state.groupKind != .attention {
+            // Every agent in this worktree is older than the selected time window; avoid phantom stale cards.
+            return []
+        }
+
+        let title = gitTaskTitle(worktree: worktree, agent: nil)
+        let jump = resolveJumpAction(
+            handle: nil,
+            worktreeId: worktree.worktreeId,
+            isFolderWorkspace: false
+        )
+        return [
+            NotchOrcaTask(
+                id: worktree.worktreeId,
+                worktreeId: worktree.worktreeId,
+                workspaceKind: worktree.workspaceKind,
+                title: title,
+                subtitle: "",
+                sourceLabel: nil,
+                repo: worktree.repo,
+                branch: worktree.cleanBranch,
+                linkedPR: worktree.linkedPR,
+                agentType: nil,
+                toolName: nil,
+                state: state,
+                workingStartedAt: nil,
+                lastActivityAt: workspaceActivity,
+                jumpAction: jump.action,
+                fallbackWorktreeId: jump.fallbackWorktreeId
+            )
+        ]
+    }
+
+    private static func flattenBotWorkspace(
+        _ worktree: RawWorktree,
+        window: NotchOrcaTimeWindow?,
+        now: Date
+    ) -> [NotchOrcaTask] {
+        let botName = trimmed(worktree.bot) ?? trimmed(worktree.displayName) ?? worktree.worktreeId
+        let singleAgentFallbackActivity = worktree.agents.count == 1
+            ? (worktree.lastOutputAt ?? worktree.lastActivityAt)
+            : nil
+
+        // Only attach workspace-level needsYou/unread to the newest in-window agent, not every historical chat.
+        let inWindowAgents: [(agent: RawAgent, activityTime: TimeInterval)] = worktree.agents.compactMap { agent in
+            let ts = agent.updatedAt ?? agent.stateStartedAt ?? singleAgentFallbackActivity
+            guard let ts, isWithinWindow(ts, window: window, now: now) else { return nil }
+            return (agent, ts)
+        }.sorted { lhs, rhs in
+            if lhs.activityTime != rhs.activityTime { return lhs.activityTime > rhs.activityTime }
+            return lhs.agent.id < rhs.agent.id
+        }
+
+        if !inWindowAgents.isEmpty {
+            let newestID = inWindowAgents.first?.agent.id
+            let candidates: [NotchOrcaTask] = inWindowAgents.compactMap { entry in
+                let agent = entry.agent
+                let isNewest = agent.id == newestID
+                let state = resolveAgentState(
+                    agent: agent,
+                    workspaceNeedsYouCount: isNewest ? worktree.needsYouCount : 0,
+                    workspaceUnread: isNewest ? worktree.unread : false,
+                    worktreeLastOutputAt: isNewest ? worktree.lastOutputAt : nil,
+                    worktreeLastActivityAt: isNewest ? worktree.lastActivityAt : nil,
+                    now: now
+                )
+                if worktree.isArchived && state != .working && state.groupKind != .attention {
+                    return nil
+                }
+
+                let title = botTaskTitle(botName: botName, agent: agent)
+                let subtitle = botTaskSubtitle(botName: botName, agent: agent, title: title)
+                let jump = resolveJumpAction(
+                    handle: agent.handle,
+                    worktreeId: worktree.worktreeId,
+                    isFolderWorkspace: true
+                )
+                let workingStart: TimeInterval? = state == .working
+                    ? (agent.stateStartedAt ?? agent.updatedAt)
+                    : nil
+
+                return NotchOrcaTask(
+                    id: "\(worktree.worktreeId)::\(agent.id)",
+                    worktreeId: worktree.worktreeId,
+                    workspaceKind: worktree.workspaceKind,
+                    title: title,
+                    subtitle: subtitle,
+                    sourceLabel: botName,
+                    repo: worktree.repo,
+                    branch: nil,
+                    linkedPR: nil,
+                    agentType: agent.formattedAgentType,
+                    toolName: agent.toolName,
+                    state: state,
+                    workingStartedAt: workingStart,
+                    lastActivityAt: entry.activityTime,
+                    jumpAction: jump.action,
+                    fallbackWorktreeId: nil
+                )
+            }
+
+            let sorted = sortItems(candidates)
+            let priorityTasks = sorted.filter { $0.state == .working || $0.groupKind == .attention }
+            let recentTasks = sorted.filter { $0.groupKind == .recent }
+            let recentLimit = priorityTasks.isEmpty ? maxRecentBotSessions : max(0, maxRecentBotSessions - priorityTasks.count)
+            return priorityTasks + Array(recentTasks.prefix(recentLimit))
+        }
+
+        // No in-window agents. Only emit a workspace-level task if there were no agents at all
+        // and the workspace itself had activity within the window.
+        let workspaceActivity = worktree.lastOutputAt ?? worktree.lastActivityAt
+        guard isWithinWindow(workspaceActivity, window: window, now: now) else {
+            return []
+        }
+        let state = resolveWorktreeOnlyState(worktree)
+        if worktree.isArchived && state.groupKind != .attention {
+            return []
+        }
+        if !worktree.agents.isEmpty && state.groupKind != .attention {
+            return []
+        }
+
+        return [
+            NotchOrcaTask(
+                id: worktree.worktreeId,
+                worktreeId: worktree.worktreeId,
+                workspaceKind: worktree.workspaceKind,
+                title: botName,
+                subtitle: "",
+                sourceLabel: botName,
+                repo: worktree.repo,
+                branch: nil,
+                linkedPR: nil,
+                agentType: nil,
+                toolName: nil,
+                state: state,
+                workingStartedAt: nil,
+                lastActivityAt: workspaceActivity,
+                jumpAction: .openAppOnly,
+                fallbackWorktreeId: nil
+            )
+        ]
+    }
+
+    static func isWithinWindow(
+        _ timestamp: TimeInterval?,
+        window: NotchOrcaTimeWindow?,
+        now: Date = Date()
+    ) -> Bool {
+        guard let window else { return true }
+        guard let timestamp else { return false }
+        return timestamp >= now.timeIntervalSince1970 - window.seconds
+    }
+
+    private static func resolveAgentState(
+        agent: RawAgent,
+        workspaceNeedsYouCount: Int,
+        workspaceUnread: Bool,
+        worktreeLastOutputAt: TimeInterval?,
+        worktreeLastActivityAt: TimeInterval?,
+        now: Date
+    ) -> NotchOrcaTaskState {
+        let primary = trimmed(agent.state)?.lowercased()
+        let secondary = trimmed(agent.activityStatus)?.lowercased()
+
+        // 1. Explicit needs-you always takes top priority.
+        if workspaceNeedsYouCount > 0
+            || primary.map(isNeedsYouKeyword) == true
+            || secondary.map(isNeedsYouKeyword) == true {
             return .needsYou
         }
-        if unread {
+
+        // 2. Genuine working requires concrete agent state == working AND fresh activity within threshold.
+        if primary.map(isWorkingKeyword) == true {
+            let freshnessTime = agent.updatedAt ?? worktreeLastOutputAt ?? agent.stateStartedAt ?? worktreeLastActivityAt
+            if let freshnessTime, now.timeIntervalSince1970 - freshnessTime <= workingFreshnessThreshold {
+                return .working
+            }
+            // Stale working session with no recent update degrades to .idle (never fake "7h 58m").
+            return .idle
+        }
+
+        // 3. Unread (only for non-working agents).
+        if agent.activityUnread || workspaceUnread {
             return .unread
         }
-        if states.contains(where: isDoneKeyword) {
+
+        // 4. Done vs Idle.
+        if primary.map(isDoneKeyword) == true || secondary.map(isDoneKeyword) == true {
             return .done
         }
         return .idle
+    }
+
+    private static func resolveWorktreeOnlyState(_ worktree: RawWorktree) -> NotchOrcaTaskState {
+        let primary = trimmed(worktree.status)?.lowercased()
+        let secondary = trimmed(worktree.sidebarStatus)?.lowercased()
+
+        // Outer worktree.status == "working" without any concrete working agent is NEVER .working.
+        if worktree.needsYouCount > 0
+            || primary.map(isNeedsYouKeyword) == true
+            || secondary.map(isNeedsYouKeyword) == true {
+            return .needsYou
+        }
+        if worktree.unread {
+            return .unread
+        }
+        if primary.map(isDoneKeyword) == true || secondary.map(isDoneKeyword) == true {
+            return .done
+        }
+        return .idle
+    }
+
+    private static func gitTaskTitle(worktree: RawWorktree, agent: RawAgent?) -> String {
+        let rawBase: String
+        if let agent {
+            rawBase = sanitizeText(agent.taskTitle, limit: 60)
+                ?? sanitizeText(agent.conversationName, limit: 60)
+                ?? sanitizeText(agent.displayName, limit: 60)
+                ?? sanitizeText(agent.activityTitle, limit: 60)
+                ?? sanitizeText(worktree.displayName, limit: 60)
+                ?? trimmed(worktree.repo)
+                ?? worktree.worktreeId
+        } else {
+            rawBase = sanitizeText(worktree.displayName, limit: 60)
+                ?? trimmed(worktree.repo)
+                ?? worktree.worktreeId
+        }
+
+        guard let cleanRepo = trimmed(worktree.repo),
+              !rawBase.localizedCaseInsensitiveContains(cleanRepo) else {
+            return rawBase
+        }
+        return "\(cleanRepo) · \(rawBase)"
+    }
+
+    private static func botTaskTitle(botName: String, agent: RawAgent) -> String {
+        let candidates = [
+            agent.taskTitle,
+            agent.conversationName,
+            agent.displayName,
+            agent.activityTitle
+        ]
+        for candidate in candidates {
+            if let clean = sanitizeText(candidate, limit: 56),
+               clean.caseInsensitiveCompare(botName) != .orderedSame {
+                return clean
+            }
+        }
+        if let fromPrompt = extractTopic(from: agent.prompt, limit: 56),
+           fromPrompt.caseInsensitiveCompare(botName) != .orderedSame {
+            return fromPrompt
+        }
+        if let fromReply = extractTopic(from: agent.lastAssistantMessage, limit: 56),
+           fromReply.caseInsensitiveCompare(botName) != .orderedSame {
+            return fromReply
+        }
+        return botName
+    }
+
+    private static func taskSubtitle(agent: RawAgent, title: String, worktree: RawWorktree) -> String {
+        if let reply = sanitizeText(agent.lastAssistantMessage, limit: 96),
+           !isRedundantSubtitle(reply, against: title) {
+            return reply
+        }
+        if let prompt = sanitizeText(agent.prompt, limit: 96),
+           !isRedundantSubtitle(prompt, against: title) {
+            return prompt
+        }
+        if let input = sanitizeText(agent.toolInput, limit: 80),
+           !isRedundantSubtitle(input, against: title) {
+            return input
+        }
+        return ""
+    }
+
+    private static func botTaskSubtitle(botName: String, agent: RawAgent, title: String) -> String {
+        if let reply = sanitizeText(agent.lastAssistantMessage, limit: 96),
+           reply.caseInsensitiveCompare(botName) != .orderedSame,
+           !isRedundantSubtitle(reply, against: title) {
+            return reply
+        }
+        if let prompt = sanitizeText(agent.prompt, limit: 96),
+           prompt.caseInsensitiveCompare(botName) != .orderedSame,
+           !isRedundantSubtitle(prompt, against: title) {
+            return prompt
+        }
+        return ""
+    }
+
+    private static func isRedundantSubtitle(_ subtitle: String, against title: String) -> Bool {
+        let cleanSub = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanSub.isEmpty { return true }
+        if cleanSub.caseInsensitiveCompare(cleanTitle) == .orderedSame { return true }
+        let titleNoEllipsis = cleanTitle.hasSuffix("…") ? String(cleanTitle.dropLast()) : cleanTitle
+        if titleNoEllipsis.count >= 8 && cleanSub.hasPrefix(titleNoEllipsis) && cleanSub.count <= titleNoEllipsis.count + 4 {
+            return true
+        }
+        return false
     }
 
     static func trimmed(_ value: String?) -> String? {
         guard let value else { return nil }
         let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? nil : clean
-    }
-
-    static func condensed(_ value: String?, limit: Int = 96) -> String? {
-        guard let raw = trimmed(value) else { return nil }
-        let singleLine = raw
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        guard !singleLine.isEmpty else { return nil }
-        if singleLine.count <= limit { return singleLine }
-        return String(singleLine.prefix(max(1, limit - 1))) + "…"
     }
 
     private static func parseLinkedPR(_ value: Any?) -> NotchOrcaLinkedPR? {
@@ -1074,13 +1363,23 @@ enum NotchOrcaSupport {
         return NotchOrcaLinkedPR(number: number, title: title, state: state, url: url)
     }
 
-    private static func parseAgent(_ raw: [String: Any], fallbackID: String) -> NotchOrcaAgent {
+    private static func parseRawAgent(_ raw: [String: Any], fallbackID: String) -> RawAgent {
         let activity = raw["activity"] as? [String: Any]
         let mainAgent = raw["mainAgent"] as? [String: Any]
         let address = trimmed(raw["address"] as? String)
         let orcaSessionId = trimmed(raw["orcaSessionId"] as? String)
         let paneKey = trimmed(raw["paneKey"] as? String)
         let id = address ?? orcaSessionId ?? paneKey ?? fallbackID
+
+        let handle: String?
+        if let address {
+            handle = address
+        } else if let orcaSessionId {
+            handle = orcaSessionId.hasPrefix("orca_session_id:") ? orcaSessionId : "orca_session_id:\(orcaSessionId)"
+        } else {
+            handle = paneKey
+        }
+
         let state = trimmed(raw["state"] as? String)
             ?? trimmed(mainAgent?["state"] as? String)
             ?? "inactive"
@@ -1089,7 +1388,7 @@ enum NotchOrcaSupport {
         let updatedAt = parseTimestamp(raw["updatedAt"], field: "agent.updatedAt")
             ?? parseTimestamp(activity?["sortAt"], field: "agent.activity.sortAt")
 
-        return NotchOrcaAgent(
+        return RawAgent(
             id: id,
             state: state,
             agentType: trimmed(raw["agentType"] as? String),
@@ -1100,9 +1399,7 @@ enum NotchOrcaSupport {
             toolName: trimmed(raw["toolName"] as? String),
             toolInput: trimmed(raw["toolInput"] as? String),
             lastAssistantMessage: trimmed(raw["lastAssistantMessage"] as? String),
-            address: address,
-            orcaSessionId: orcaSessionId,
-            paneKey: paneKey,
+            handle: handle,
             activityStatus: trimmed(activity?["status"] as? String),
             activityUnread: (activity?["unread"] as? Bool) ?? false,
             activityTitle: trimmed(activity?["title"] as? String),

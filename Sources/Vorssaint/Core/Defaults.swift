@@ -1603,7 +1603,7 @@ enum Defaults {
         DefaultsKey.notchDownloadsEnabled: true,
         DefaultsKey.notchWatchEnabled: true,
         DefaultsKey.notchOrcaEnabled: true,
-        DefaultsKey.notchOrcaViewMode: NotchOrcaViewMode.board.rawValue,
+        DefaultsKey.notchOrcaViewMode: NotchOrcaViewMode.stream.rawValue,
         DefaultsKey.notchOrcaTimeWindow: NotchOrcaTimeWindow.twentyFourHours.rawValue,
         DefaultsKey.notchWatchSound: true,
         DefaultsKey.notchWatchCondition: NotchWatchCondition.changes.rawValue,

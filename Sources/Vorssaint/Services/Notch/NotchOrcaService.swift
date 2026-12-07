@@ -20,7 +20,6 @@ final class NotchOrcaService: ObservableObject {
     @Published private(set) var timeWindow: NotchOrcaTimeWindow = NotchOrcaTimeWindow.current()
     @Published private(set) var viewMode: NotchOrcaViewMode = NotchOrcaViewMode.current()
     @Published private(set) var selectedFilter: NotchOrcaFilter = .all
-    @Published private(set) var expandedWorkspaceIDs: Set<String> = []
 
     private var enabled = false
     private var notchExpanded = false
@@ -40,8 +39,7 @@ final class NotchOrcaService: ObservableObject {
         NotchOrcaLayoutKey(
             snapshot: snapshot,
             filter: selectedFilter,
-            viewMode: viewMode,
-            expandedWorkspaceIDs: expandedWorkspaceIDs
+            viewMode: viewMode
         )
     }
 
@@ -75,20 +73,12 @@ final class NotchOrcaService: ObservableObject {
     }
 
     func toggleViewMode() {
-        setViewMode(viewMode == .board ? .list : .board)
+        setViewMode(viewMode == .stream ? .grid : .stream)
     }
 
     func setFilter(_ filter: NotchOrcaFilter) {
         guard selectedFilter != filter else { return }
         selectedFilter = filter
-    }
-
-    func toggleWorkspaceExpanded(_ id: String) {
-        if expandedWorkspaceIDs.contains(id) {
-            expandedWorkspaceIDs.remove(id)
-        } else {
-            expandedWorkspaceIDs.insert(id)
-        }
     }
 
     func setTimeWindow(_ window: NotchOrcaTimeWindow) {
@@ -157,27 +147,17 @@ final class NotchOrcaService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.enabled, self.refreshGeneration == generation else { return }
                 self.recordCLIResolution(cliPath)
-                self.applyPollOutcome(outcome, cliPath: cliPath)
+                self.applyPollOutcome(outcome, cliPath: cliPath, window: window)
                 self.finishRefresh()
             }
         }
     }
 
-    func jump(to item: NotchOrcaWorkspaceItem) {
-        let action = NotchOrcaSupport.jumpAction(for: item)
+    func jump(to task: NotchOrcaTask) {
         performJump(
-            action: action,
-            fallbackWorktreeId: NotchOrcaSupport.fallbackWorktreeId(for: item),
-            label: item.headlineTitle
-        )
-    }
-
-    func jump(to agent: NotchOrcaAgent, in item: NotchOrcaWorkspaceItem) {
-        let action = NotchOrcaSupport.jumpAction(for: agent, in: item)
-        performJump(
-            action: action,
-            fallbackWorktreeId: NotchOrcaSupport.fallbackWorktreeId(for: item),
-            label: "\(item.headlineTitle)/\(agent.sessionTitle)"
+            action: task.jumpAction,
+            fallbackWorktreeId: task.fallbackWorktreeId,
+            label: task.title
         )
     }
 
@@ -274,7 +254,7 @@ final class NotchOrcaService: ObservableObject {
         updateTimer()
     }
 
-    private func applyPollOutcome(_ outcome: CLIOutcome, cliPath: String) {
+    private func applyPollOutcome(_ outcome: CLIOutcome, cliPath: String, window: NotchOrcaTimeWindow) {
         let now = Date()
         if outcome.timedOut {
             Self.log.error("orca worktree ps timed out after \(Self.pollTimeout, privacy: .public)s")
@@ -301,14 +281,9 @@ final class NotchOrcaService: ObservableObject {
             return
         }
 
-        switch NotchOrcaSupport.parseWorktreesJSON(outcome.stdout) {
+        switch NotchOrcaSupport.parseWorktreesJSON(outcome.stdout, window: window, now: now) {
         case .success(let items):
             let summary = NotchOrcaSupport.summarize(items, now: now)
-            let validIDs = Set(items.filter { $0.agents.count > 1 }.map(\.id))
-            let prunedExpanded = expandedWorkspaceIDs.intersection(validIDs)
-            if prunedExpanded != expandedWorkspaceIDs {
-                expandedWorkspaceIDs = prunedExpanded
-            }
             snapshot = NotchOrcaSnapshot(
                 connection: .connected,
                 items: items,
