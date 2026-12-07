@@ -1015,20 +1015,21 @@ final class NotchService: ObservableObject {
                                      agentsHeight: module == .agents && !detail && !panel
                                         ? agentsContentHeight(width: geometry.contentWidth) : nil,
                                      orcaHeight: module == .orca && !detail && !panel
-                                        ? orcaContentHeight() : nil)
+                                        ? orcaContentHeight(width: geometry.contentWidth) : nil)
     }
 
-    /// The Orca page fits its visible header, groups/rows, and expanded sub-sessions;
+    /// The Orca page fits its visible header and multi-column/stream groups;
     /// empty/loading states collapse to the compact empty height and tall lists scroll
     /// inside the budget.
-    private func orcaContentHeight() -> CGFloat {
+    private func orcaContentHeight(width: CGFloat) -> CGFloat {
         let orca = NotchOrcaService.shared
-        let computed = NotchOrcaSupport.contentHeight(
+        let computed = NotchOrcaSupport.estimatedContentHeight(
             snapshot: orca.snapshot,
             filter: orca.selectedFilter,
-            viewMode: orca.viewMode
+            viewMode: orca.viewMode,
+            availableWidth: width
         )
-        if computed > 0, orcaMeasuredLayoutKey == orca.layoutKey, let measured = orcaMeasuredHeight, measured > 0 {
+        if computed > 0, orcaMeasuredLayoutKey == orca.layoutKey(for: width), let measured = orcaMeasuredHeight, measured > 0 {
             return measured
         }
         return computed
@@ -2214,11 +2215,12 @@ final class NotchService: ObservableObject {
     }
 
     /// Refines the Orca dashboard height to the exact rendered content size
-    /// (accounting for multi-line subtitles and expanded sub-sessions).
+    /// for the active column count and layout mode.
     func updateOrcaContentHeight(_ height: CGFloat, layoutKey: NotchOrcaLayoutKey) {
         guard expanded, selected == .orca, !showingAppPanel, !showingSections, !showingCommandBar,
               selectedMetric == nil, height.isFinite, height > 0 else { return }
-        guard layoutKey == NotchOrcaService.shared.layoutKey else { return }
+        let expectedWidth = expandedGeometry.contentWidth
+        guard layoutKey == NotchOrcaService.shared.layoutKey(for: expectedWidth) else { return }
         let measured = ceil(height)
         if let pending = pendingOrcaMeasurement, pending.height == measured, pending.key == layoutKey {
             return
@@ -2233,10 +2235,11 @@ final class NotchService: ObservableObject {
             guard let self, let pending = self.pendingOrcaMeasurement else { return }
             self.pendingOrcaMeasurement = nil
             guard self.expanded, self.selected == .orca, !self.showingAppPanel, !self.showingSections,
-                  !self.showingCommandBar, self.selectedMetric == nil,
-                  pending.key == NotchOrcaService.shared.layoutKey else { return }
+                  !self.showingCommandBar, self.selectedMetric == nil else { return }
+            let width = self.expandedGeometry.contentWidth
+            guard pending.key == NotchOrcaService.shared.layoutKey(for: width) else { return }
             let budget = self.expandedGeometry.contentBudget
-            let previousEffective = min(budget, self.orcaContentHeight())
+            let previousEffective = min(budget, self.orcaContentHeight(width: width))
             let nextEffective = min(budget, pending.height)
             self.orcaMeasuredLayoutKey = pending.key
             self.orcaMeasuredHeight = pending.height

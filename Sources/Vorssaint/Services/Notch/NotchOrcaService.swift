@@ -36,10 +36,15 @@ final class NotchOrcaService: ObservableObject {
     }
 
     var layoutKey: NotchOrcaLayoutKey {
+        layoutKey(for: NotchOrcaSupport.defaultGridWidth)
+    }
+
+    func layoutKey(for availableWidth: CGFloat) -> NotchOrcaLayoutKey {
         NotchOrcaLayoutKey(
             snapshot: snapshot,
             filter: selectedFilter,
-            viewMode: viewMode
+            viewMode: viewMode,
+            availableWidth: availableWidth
         )
     }
 
@@ -162,6 +167,13 @@ final class NotchOrcaService: ObservableObject {
     }
 
     func openOrcaApp() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.openOrcaApp()
+            }
+            return
+        }
+
         let workspace = NSWorkspace.shared
         let running = workspace.runningApplications.first(where: { app in
             app.bundleIdentifier == Self.orcaBundleID && app.activationPolicy == .regular
@@ -172,30 +184,37 @@ final class NotchOrcaService: ObservableObject {
         })
 
         if let running {
-            if running.isHidden { running.unhide() }
-            ActivationHandoff.yield(to: running)
-            let activated = running.activate(from: NSRunningApplication.current, options: [.activateAllWindows])
-                || running.activate(options: [.activateAllWindows])
-            if activated {
-                Self.log.notice("Activated running Orca app (pid \(running.processIdentifier, privacy: .public), bundleID \(running.bundleIdentifier ?? "<nil>", privacy: .public))")
-                return
+            if running.isHidden {
+                running.unhide()
             }
-            Self.log.error("Failed to activate running Orca app (pid \(running.processIdentifier, privacy: .public)); falling back to openApplication")
+            ActivationHandoff.yield(to: running)
         }
 
-        let appURL = URL(fileURLWithPath: Self.orcaAppPath)
-        if FileManager.default.fileExists(atPath: appURL.path) {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            workspace.openApplication(at: appURL, configuration: config) { _, error in
-                if let error {
-                    Self.log.error("Failed to open Orca.app: \(error.localizedDescription, privacy: .public)")
-                } else {
-                    Self.log.notice("Opened Orca.app via NSWorkspace")
-                }
+        let appURL = running?.bundleURL
+            ?? workspace.urlForApplication(withBundleIdentifier: Self.orcaBundleID)
+            ?? URL(fileURLWithPath: Self.orcaAppPath)
+
+        guard FileManager.default.fileExists(atPath: appURL.path) else {
+            Self.log.error("Orca.app not found at \(appURL.path, privacy: .public)")
+            if let running {
+                _ = running.activate(options: [.activateAllWindows])
             }
-        } else {
-            Self.log.error("Orca.app not found at \(Self.orcaAppPath, privacy: .public)")
+            return
+        }
+
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        workspace.openApplication(at: appURL, configuration: config) { app, error in
+            if let error {
+                Self.log.error("NSWorkspace.openApplication failed for \(appURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                DispatchQueue.main.async {
+                    workspace.open(appURL)
+                    _ = running?.activate(options: [.activateAllWindows])
+                }
+            } else {
+                let pid = app?.processIdentifier ?? running?.processIdentifier ?? 0
+                Self.log.notice("Activated Orca.app via NSWorkspace.openApplication (pid \(pid, privacy: .public), path \(appURL.path, privacy: .public))")
+            }
         }
     }
 
@@ -214,20 +233,20 @@ final class NotchOrcaService: ObservableObject {
             return
         }
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let cliPath = Self.resolveCLIPath(cached: cachedPath) else {
                 Self.log.error("Jump skipped for \(label, privacy: .public): orca CLI unavailable")
                 return
             }
+            let commandDesc = ([cliPath] + args).joined(separator: " ")
             let outcome = Self.runCLI(path: cliPath, arguments: args, timeout: Self.jumpTimeout)
-            let commandDesc = args.joined(separator: " ")
             let failed = outcome.timedOut || outcome.exitCode != 0
             if outcome.timedOut {
-                Self.log.error("Jump timed out for \(label, privacy: .public): orca \(commandDesc, privacy: .public)")
+                Self.log.error("Jump timed out for \(label, privacy: .public): \(commandDesc, privacy: .public)")
             } else if outcome.exitCode != 0 {
-                Self.log.error("Jump failed (exit \(outcome.exitCode)) for \(label, privacy: .public): orca \(commandDesc, privacy: .public) stderr=\(outcome.stderr, privacy: .public)")
+                Self.log.error("Jump failed (exit \(outcome.exitCode)) for \(label, privacy: .public): \(commandDesc, privacy: .public) stderr=\(outcome.stderr, privacy: .public)")
             } else {
-                Self.log.notice("Jump succeeded (exit 0) for \(label, privacy: .public): orca \(commandDesc, privacy: .public)")
+                Self.log.notice("Jump succeeded (exit 0) for \(label, privacy: .public): \(commandDesc, privacy: .public)")
             }
 
             if failed,
@@ -235,16 +254,20 @@ final class NotchOrcaService: ObservableObject {
                let fallbackWorktreeId {
                 let fallbackAction = NotchOrcaJumpAction.worktreeActivate(worktreeId: fallbackWorktreeId)
                 let fallbackArgs = NotchOrcaSupport.cliArguments(for: fallbackAction)
-                let fallbackDesc = fallbackArgs.joined(separator: " ")
-                Self.log.notice("Falling back after terminal switch failure for \(label, privacy: .public): orca \(fallbackDesc, privacy: .public)")
+                let fallbackDesc = ([cliPath] + fallbackArgs).joined(separator: " ")
+                Self.log.notice("Falling back after terminal switch failure for \(label, privacy: .public): \(fallbackDesc, privacy: .public)")
                 let fallbackOutcome = Self.runCLI(path: cliPath, arguments: fallbackArgs, timeout: Self.jumpTimeout)
                 if fallbackOutcome.timedOut {
-                    Self.log.error("Jump fallback timed out for \(label, privacy: .public): orca \(fallbackDesc, privacy: .public)")
+                    Self.log.error("Jump fallback timed out for \(label, privacy: .public): \(fallbackDesc, privacy: .public)")
                 } else if fallbackOutcome.exitCode != 0 {
-                    Self.log.error("Jump fallback failed (exit \(fallbackOutcome.exitCode)) for \(label, privacy: .public): orca \(fallbackDesc, privacy: .public) stderr=\(fallbackOutcome.stderr, privacy: .public)")
+                    Self.log.error("Jump fallback failed (exit \(fallbackOutcome.exitCode)) for \(label, privacy: .public): \(fallbackDesc, privacy: .public) stderr=\(fallbackOutcome.stderr, privacy: .public)")
                 } else {
-                    Self.log.notice("Jump fallback succeeded (exit 0) for \(label, privacy: .public): orca \(fallbackDesc, privacy: .public)")
+                    Self.log.notice("Jump fallback succeeded (exit 0) for \(label, privacy: .public): \(fallbackDesc, privacy: .public)")
                 }
+            }
+
+            DispatchQueue.main.async {
+                self?.openOrcaApp()
             }
         }
     }
@@ -368,6 +391,7 @@ final class NotchOrcaService: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
+        process.environment = NotchOrcaSupport.cliEnvironment()
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

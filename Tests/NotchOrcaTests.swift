@@ -169,40 +169,54 @@ enum NotchOrcaTests {
         switch parsed {
         case .success(let tasks):
             // Expected:
-            // 1. bot-recent-2 (unread because newest in unread bot workspace -> .attention)
-            // 2. vorssaint-utils live working task (.running, NOT double-counted as unread even though activity.unread == true)
-            // 3. bot-recent-1 (done within 1h -> .recent)
+            // 1. vorssaint-utils live working task (.running, NOT double-counted as attention even though activity.unread == true)
+            // 2. bot-recent-2 (done with unread workspace -> .recent with isUnread == true, NOT .attention)
+            // 3. bot-recent-1 (done within 1h -> .recent, isUnread == false)
             // 4. project-graph · custom-main (idle within 1h -> .recent)
             suite.expect(tasks.count == 4, "flattens git and bot workspaces into 4 clean in-window tasks, excluding archived and stale sessions")
 
-            let botAttention = tasks.first { $0.id.contains("bot-recent-2") }
-            suite.expect(botAttention?.sourceLabel == "AiSpace管家"
-                         && botAttention?.title == "整理今天的需求清单"
-                         && botAttention?.state == .unread
-                         && botAttention?.jumpAction == .openAppOnly,
-                         "bot task uses bot name as compact sourceLabel and extracts clean topic instead of repeating bot name")
+            let botUnreadDone = tasks.first { $0.id.contains("bot-recent-2") }
+            suite.expect(botUnreadDone?.sourceLabel == "AiSpace管家"
+                         && botUnreadDone?.title == "整理今天的需求清单"
+                         && botUnreadDone?.shortTitle == "整理今天的需求清单"
+                         && botUnreadDone?.compactTag == "AiSpace管家"
+                         && botUnreadDone?.state == .done
+                         && botUnreadDone?.groupKind == .recent
+                         && botUnreadDone?.isUnread == true
+                         && botUnreadDone?.jumpAction == .openAppOnly,
+                         "finished unread bot task stays in recent with isUnread=true instead of masquerading as needsYou")
 
             let botRecent = tasks.first { $0.id.contains("bot-recent-1") }
             suite.expect(botRecent?.sourceLabel == "AiSpace管家"
                          && botRecent?.title == "帮我检查 部署流水线 的镜像状态"
                          && botRecent?.subtitle == "巡检结论 镜像正常，磁盘剩余 42%"
-                         && botRecent?.state == .done,
+                         && botRecent?.state == .done
+                         && botRecent?.isUnread == false,
                          "bot task sanitizes emoji, markdown links, headings, bold, and backticks in both title and subtitle")
 
             let liveGit = tasks.first { $0.id.contains("live-1") }
             suite.expect(liveGit?.title == "vorssaint-utils · 重构刘海 Orca 面板"
+                         && liveGit?.shortTitle == "重构刘海 Orca 面板"
+                         && liveGit?.compactTag == "vorssaint-utils"
                          && liveGit?.state == .working
+                         && liveGit?.isUnread == false
                          && liveGit?.subtitle == "正在写入 NotchOrcaView.swift"
                          && !(liveGit?.subtitle.contains("edit_file") ?? true)
                          && liveGit?.toolName == "edit_file"
                          && liveGit?.linkedPR?.badgeText == "PR #42"
                          && liveGit?.workingStartedAt == Double(nowMs - 3 * 60 * 1000) / 1000.0
                          && liveGit?.isPreciseJump == true,
-                         "git task prepends repo, strips tool prefix from subtitle while preserving toolName for tooltip, and uses stateStartedAt rather than createdAt")
+                         "git task strips redundant repo prefix for compact shortTitle while preserving repo compactTag and full tooltip details")
 
             let bareGit = tasks.first { $0.worktreeId == "repo-2::/tmp/bare-main" }
-            suite.expect(bareGit?.title == "project-graph · custom-main",
-                         "git worktree without agents prepends repo name to avoid bare custom-main")
+            suite.expect(bareGit?.title == "project-graph · custom-main"
+                         && bareGit?.shortTitle == "custom-main"
+                         && bareGit?.compactTag == "project-graph",
+                         "git worktree without agents keeps repo in full title and compactTag")
+
+            let summary = NotchOrcaSupport.summarize(tasks, now: now)
+            suite.expect(summary.attentionCount == 0 && summary.workingCount == 1 && summary.recentCount == 3,
+                         "unread done tasks do not inflate attentionCount")
 
         case .failure(let error):
             suite.expect(false, "expected valid payload to parse, got \(error)")
@@ -448,37 +462,38 @@ enum NotchOrcaTests {
         defaults.removePersistentDomain(forName: domain)
         defer { defaults.removePersistentDomain(forName: domain) }
 
-        suite.expect(NotchOrcaViewMode.current(in: defaults) == .stream
-                     && NotchOrcaTimeWindow.current(in: defaults) == .twentyFourHours,
-                     "defaults fall back to single-column stream view and 24h window")
-
-        NotchOrcaViewMode.save(.grid, in: defaults)
-        NotchOrcaTimeWindow.save(.sevenDays, in: defaults)
         suite.expect(NotchOrcaViewMode.current(in: defaults) == .grid
+                     && NotchOrcaTimeWindow.current(in: defaults) == .twentyFourHours,
+                     "defaults fall back to multi-column grid view and 24h window")
+
+        NotchOrcaViewMode.save(.stream, in: defaults)
+        NotchOrcaTimeWindow.save(.sevenDays, in: defaults)
+        suite.expect(NotchOrcaViewMode.current(in: defaults) == .stream
                      && NotchOrcaTimeWindow.current(in: defaults) == .sevenDays,
                      "view mode and time window persist via UserDefaults")
     }
 
     private static func mutuallyExclusiveBucketsAndCountsContracts(_ suite: TestSuite) {
         let now = Date(timeIntervalSince1970: 1_700_001_000)
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let idle = NotchOrcaTask(id: "idle", worktreeId: "idle", title: "Idle", state: .idle, lastActivityAt: 1_700_000_500)
+        let doneUnread = NotchOrcaTask(id: "done-unread", worktreeId: "done-unread", title: "DoneUnread", state: .done, isUnread: true, lastActivityAt: 1_700_000_700)
         let done = NotchOrcaTask(id: "done", worktreeId: "done", title: "Done", state: .done, lastActivityAt: 1_700_000_600)
-        let unread = NotchOrcaTask(id: "unread", worktreeId: "unread", title: "Unread", state: .unread, lastActivityAt: 1_700_000_100)
         let needsYou = NotchOrcaTask(id: "needs", worktreeId: "needs", title: "NeedsYou", state: .needsYou, lastActivityAt: 1_700_000_050)
         let workingOld = NotchOrcaTask(id: "w1", worktreeId: "w1", title: "WorkOld", state: .working, workingStartedAt: 1_700_000_760, lastActivityAt: 1_700_000_920)
         let workingNew = NotchOrcaTask(id: "w2", worktreeId: "w2", title: "WorkNew", state: .working, workingStartedAt: 1_700_000_900, lastActivityAt: 1_700_000_960)
 
-        let all = [idle, unread, workingOld, needsYou, workingNew, done]
+        let all = [idle, doneUnread, workingOld, needsYou, workingNew, done]
         let sorted = NotchOrcaSupport.sortItems(all)
-        suite.expect(sorted.map(\.id) == ["needs", "unread", "w2", "w1", "done", "idle"],
-                     "tasks sort by needsYou > unread > working > done > idle, then newest activity first")
+        suite.expect(sorted.map(\.id) == ["needs", "w2", "w1", "done-unread", "done", "idle"],
+                     "tasks sort by needsYou > working > done > idle, then newest activity first")
 
         let groups = NotchOrcaSupport.groupItems(all)
         suite.expect(groups.map(\.kind) == [.attention, .running, .recent]
-                     && groups[0].items.map(\.id) == ["needs", "unread"]
+                     && groups[0].items.map(\.id) == ["needs"]
                      && groups[1].items.map(\.id) == ["w2", "w1"]
-                     && groups[2].items.map(\.id) == ["done", "idle"],
-                     "groups partition into attention -> running -> recent in priority order")
+                     && groups[2].items.map(\.id) == ["done-unread", "done", "idle"],
+                     "groups partition into attention (needsYou only) -> running -> recent (including unread done)")
 
         let summary = NotchOrcaSupport.summarize(sorted, now: now)
         let attentionFiltered = NotchOrcaSupport.filterItems(sorted, by: .attention)
@@ -496,12 +511,86 @@ enum NotchOrcaTests {
 
         suite.expect(summary.showsCompactActivity
                      && summary.compactElapsedText == "4m"
-                     && summary.compactReading == "2 · 4m · 2",
+                     && summary.compactReading == "2 · 4m · 1",
                      "summary computes earliest working duration and compact reading")
 
-        let idleSummary = NotchOrcaSupport.summarize([idle, done], now: now)
+        let idleSummary = NotchOrcaSupport.summarize([idle, done, doneUnread], now: now)
         suite.expect(!idleSummary.showsCompactActivity && idleSummary.compactReading.isEmpty,
-                     "all-recent summary hides compact activity")
+                     "all-recent summary (even with unread done items) hides compact activity")
+
+        // Verify JSON parsing for genuine needsYou statuses vs done+unread.
+        let statusPayload = """
+        {
+          "ok": true,
+          "result": {
+            "worktrees": [
+              {
+                "workspaceKind": "git",
+                "worktreeId": "wt-done-unread",
+                "repo": "app",
+                "displayName": "done-unread",
+                "status": "inactive",
+                "unread": true,
+                "lastActivityAt": \(nowMs - 60 * 1000),
+                "agents": [
+                  {
+                    "address": "orca_session_id:du-1",
+                    "state": "done",
+                    "taskTitle": "已结束未点进",
+                    "updatedAt": \(nowMs - 60 * 1000),
+                    "activity": { "status": "done", "unread": true }
+                  }
+                ]
+              },
+              {
+                "workspaceKind": "git",
+                "worktreeId": "wt-waiting-human",
+                "repo": "app",
+                "displayName": "waiting-human",
+                "status": "inactive",
+                "unread": false,
+                "lastActivityAt": \(nowMs - 120 * 1000),
+                "agents": [
+                  {
+                    "address": "orca_session_id:wh-1",
+                    "state": "waitingOnHuman",
+                    "taskTitle": "等你拍板发布方案",
+                    "updatedAt": \(nowMs - 120 * 1000),
+                    "activity": { "status": "waiting_for_user", "unread": false }
+                  }
+                ]
+              },
+              {
+                "workspaceKind": "git",
+                "worktreeId": "wt-blocked",
+                "repo": "app",
+                "displayName": "blocked-task",
+                "status": "inactive",
+                "unread": false,
+                "lastActivityAt": \(nowMs - 180 * 1000),
+                "agents": [
+                  {
+                    "address": "orca_session_id:bl-1",
+                    "state": "blocked",
+                    "taskTitle": "等待权限确认",
+                    "updatedAt": \(nowMs - 180 * 1000),
+                    "activity": { "status": "waiting_input", "unread": false }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+        """
+        let statusTasks = (try? NotchOrcaSupport.parseWorktreesJSON(Data(statusPayload.utf8), window: .oneHour, now: now).get()) ?? []
+        let doneUnreadParsed = statusTasks.first { $0.worktreeId == "wt-done-unread" }
+        let waitingHumanParsed = statusTasks.first { $0.worktreeId == "wt-waiting-human" }
+        let blockedParsed = statusTasks.first { $0.worktreeId == "wt-blocked" }
+        suite.expect(doneUnreadParsed?.state == .done && doneUnreadParsed?.groupKind == .recent && doneUnreadParsed?.isUnread == true,
+                     "JSON done+unread task is classified as .recent (.done) with isUnread=true")
+        suite.expect(waitingHumanParsed?.state == .needsYou && waitingHumanParsed?.groupKind == .attention
+                     && blockedParsed?.state == .needsYou && blockedParsed?.groupKind == .attention,
+                     "JSON waitingOnHuman/waiting_for_user/blocked/waiting_input tasks are classified as .attention (.needsYou)")
     }
 
     private static func adaptiveHeightContracts(_ suite: TestSuite) {
@@ -532,26 +621,33 @@ enum NotchOrcaTests {
 
         let working1 = NotchOrcaTask(id: "w1", worktreeId: "repo::/w1", title: "vorssaint-utils · Fix layout", subtitle: "Editing view", state: .working, workingStartedAt: 190, lastActivityAt: 200)
         let working2 = NotchOrcaTask(id: "w2", worktreeId: "repo::/w2", title: "project-graph · Custom main", subtitle: "Running tests", state: .working, workingStartedAt: 185, lastActivityAt: 195)
+        let working3 = NotchOrcaTask(id: "w3", worktreeId: "repo::/w3", title: "orca · Jump fix", subtitle: "Testing", state: .working, workingStartedAt: 180, lastActivityAt: 190)
         let attention = NotchOrcaTask(id: "att1", worktreeId: "folder:1", workspaceKind: "folder-workspace", title: "检查部署状态", sourceLabel: "AiSpace管家", state: .needsYou, lastActivityAt: 180)
 
         let oneSnap = NotchOrcaSnapshot(connection: .connected, items: [working1], summary: NotchOrcaSupport.summarize([working1]), cliPath: "/bin/orca", updatedAt: nil)
-        let twoSameGroupSnap = NotchOrcaSnapshot(connection: .connected, items: [working1, working2], summary: NotchOrcaSupport.summarize([working1, working2]), cliPath: "/bin/orca", updatedAt: nil)
+        let threeSameGroupSnap = NotchOrcaSnapshot(connection: .connected, items: [working1, working2, working3], summary: NotchOrcaSupport.summarize([working1, working2, working3]), cliPath: "/bin/orca", updatedAt: nil)
         let multiGroupSnap = NotchOrcaSnapshot(connection: .connected, items: [working1, working2, attention], summary: NotchOrcaSupport.summarize([working1, working2, attention]), cliPath: "/bin/orca", updatedAt: nil)
 
-        let oneStream = NotchOrcaSupport.contentHeight(snapshot: oneSnap, filter: .all, viewMode: .stream)
-        let twoStream = NotchOrcaSupport.contentHeight(snapshot: twoSameGroupSnap, filter: .all, viewMode: .stream)
-        let oneGrid = NotchOrcaSupport.contentHeight(snapshot: oneSnap, filter: .all, viewMode: .grid)
-        let twoGrid = NotchOrcaSupport.contentHeight(snapshot: twoSameGroupSnap, filter: .all, viewMode: .grid)
-        let multiStreamAll = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .all, viewMode: .stream)
-        let multiStreamRunning = NotchOrcaSupport.contentHeight(snapshot: multiGroupSnap, filter: .running, viewMode: .stream)
-        let filterEmpty = NotchOrcaSupport.contentHeight(snapshot: oneSnap, filter: .attention, viewMode: .stream)
+        suite.expect(NotchOrcaSupport.gridColumnCount(for: 504) == 3
+                     && NotchOrcaSupport.gridColumnCount(for: 424) == 2,
+                     "grid uses 3 columns on standard/wide notch and 2 columns on narrow notch")
+
+        let oneStream = NotchOrcaSupport.estimatedContentHeight(snapshot: oneSnap, filter: .all, viewMode: .stream)
+        let threeStream = NotchOrcaSupport.estimatedContentHeight(snapshot: threeSameGroupSnap, filter: .all, viewMode: .stream)
+        let oneGridWide = NotchOrcaSupport.estimatedContentHeight(snapshot: oneSnap, filter: .all, viewMode: .grid, availableWidth: 504)
+        let threeGridWide = NotchOrcaSupport.estimatedContentHeight(snapshot: threeSameGroupSnap, filter: .all, viewMode: .grid, availableWidth: 504)
+        let threeGridNarrow = NotchOrcaSupport.estimatedContentHeight(snapshot: threeSameGroupSnap, filter: .all, viewMode: .grid, availableWidth: 424)
+        let multiStreamAll = NotchOrcaSupport.estimatedContentHeight(snapshot: multiGroupSnap, filter: .all, viewMode: .stream)
+        let multiStreamRunning = NotchOrcaSupport.estimatedContentHeight(snapshot: multiGroupSnap, filter: .running, viewMode: .stream)
+        let filterEmpty = NotchOrcaSupport.estimatedContentHeight(snapshot: oneSnap, filter: .attention, viewMode: .grid)
 
         suite.expect(oneStream > 0 && oneStream < geometry.contentBudget
-                     && twoStream > oneStream
-                     && twoGrid == oneGrid
+                     && threeStream > oneStream
+                     && threeGridWide == oneGridWide
+                     && threeGridNarrow > threeGridWide
                      && multiStreamAll > multiStreamRunning
                      && filterEmpty == 0,
-                     "stream grows per task, equal-height grid pairs two items per row, filter shrinks height, and empty filter returns 0")
+                     "3-column wide grid fits 3 items on one row, 2-column narrow grid wraps 3rd item to row 2, filter shrinks height, and empty filter returns 0")
 
         let manyTasks = (0..<12).map { idx in
             NotchOrcaTask(id: "m\(idx)", worktreeId: "repo::/m\(idx)", title: "repo · branch-\(idx)", subtitle: "Working", state: .working, workingStartedAt: 900, lastActivityAt: TimeInterval(1000 - idx))
@@ -564,11 +660,12 @@ enum NotchOrcaTests {
 
         let updatedTimestamps = NotchOrcaTask(id: "w1", worktreeId: "repo::/w1", title: "vorssaint-utils · Fix layout", subtitle: "Different tick", state: .working, workingStartedAt: 190, lastActivityAt: 999)
         let polledSnap = NotchOrcaSnapshot(connection: .connected, items: [updatedTimestamps], summary: NotchOrcaSupport.summarize([updatedTimestamps]), cliPath: "/bin/orca", updatedAt: Date())
-        let keyBefore = NotchOrcaLayoutKey(snapshot: oneSnap, filter: .all, viewMode: .stream)
-        let keyAfterPoll = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .stream)
-        let keyAfterMode = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .grid)
-        suite.expect(keyBefore == keyAfterPoll && keyBefore != keyAfterMode,
-                     "NotchOrcaLayoutKey ignores volatile timestamp ticks while detecting view mode changes")
+        let keyBefore = NotchOrcaLayoutKey(snapshot: oneSnap, filter: .all, viewMode: .grid, availableWidth: 504)
+        let keyAfterPoll = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .grid, availableWidth: 504)
+        let keyAfterMode = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .stream, availableWidth: 504)
+        let keyNarrow = NotchOrcaLayoutKey(snapshot: polledSnap, filter: .all, viewMode: .grid, availableWidth: 424)
+        suite.expect(keyBefore == keyAfterPoll && keyBefore != keyAfterMode && keyBefore != keyNarrow,
+                     "NotchOrcaLayoutKey ignores volatile timestamp ticks while detecting view mode and column count changes")
     }
 
     private static func pollingContracts(_ suite: TestSuite) {
@@ -685,6 +782,12 @@ enum NotchOrcaTests {
                      "standard Orca app and Homebrew paths are included")
         suite.expect(Set(paths).count == paths.count,
                      "candidate CLI paths are deduplicated")
+
+        let env = NotchOrcaSupport.cliEnvironment(base: ["PATH": "/usr/bin:/bin"], homeDirectory: "/Users/tester")
+        suite.expect(env["HOME"] == "/Users/tester"
+                     && (env["PATH"]?.contains("/Applications/Orca.app/Contents/Resources/bin") == true)
+                     && (env["PATH"]?.contains("/opt/homebrew/bin") == true),
+                     "cliEnvironment populates HOME and enriches GUI PATH with Orca and Homebrew bin directories")
     }
 
     private static func gateAndLocalizationContracts(_ suite: TestSuite) {

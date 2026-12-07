@@ -10,7 +10,7 @@ enum NotchOrcaViewMode: String, CaseIterable, Equatable {
     case grid
 
     static func current(in defaults: UserDefaults = .standard) -> NotchOrcaViewMode {
-        NotchOrcaViewMode(rawValue: defaults.string(forKey: DefaultsKey.notchOrcaViewMode) ?? "") ?? .stream
+        NotchOrcaViewMode(rawValue: defaults.string(forKey: DefaultsKey.notchOrcaViewMode) ?? "") ?? .grid
     }
 
     static func save(_ mode: NotchOrcaViewMode, in defaults: UserDefaults = .standard) {
@@ -66,7 +66,6 @@ struct NotchOrcaTaskGroup: Equatable, Identifiable {
 
 enum NotchOrcaTaskState: String, Equatable, Hashable, Comparable {
     case needsYou
-    case unread
     case working
     case done
     case idle
@@ -74,16 +73,15 @@ enum NotchOrcaTaskState: String, Equatable, Hashable, Comparable {
     var priority: Int {
         switch self {
         case .needsYou: return 0
-        case .unread: return 1
-        case .working: return 2
-        case .done: return 3
-        case .idle: return 4
+        case .working: return 1
+        case .done: return 2
+        case .idle: return 3
         }
     }
 
     var groupKind: NotchOrcaGroupKind {
         switch self {
-        case .needsYou, .unread: return .attention
+        case .needsYou: return .attention
         case .working: return .running
         case .done, .idle: return .recent
         }
@@ -137,6 +135,7 @@ struct NotchOrcaTask: Equatable, Identifiable {
     let agentType: String?
     let toolName: String?
     let state: NotchOrcaTaskState
+    let isUnread: Bool
     let workingStartedAt: TimeInterval?
     let lastActivityAt: TimeInterval?
     let jumpAction: NotchOrcaJumpAction
@@ -155,6 +154,7 @@ struct NotchOrcaTask: Equatable, Identifiable {
         agentType: String? = nil,
         toolName: String? = nil,
         state: NotchOrcaTaskState,
+        isUnread: Bool = false,
         workingStartedAt: TimeInterval? = nil,
         lastActivityAt: TimeInterval? = nil,
         jumpAction: NotchOrcaJumpAction = .openAppOnly,
@@ -172,6 +172,7 @@ struct NotchOrcaTask: Equatable, Identifiable {
         self.agentType = agentType
         self.toolName = toolName
         self.state = state
+        self.isUnread = isUnread
         self.workingStartedAt = workingStartedAt
         self.lastActivityAt = lastActivityAt
         self.jumpAction = jumpAction
@@ -192,6 +193,34 @@ struct NotchOrcaTask: Equatable, Identifiable {
 
     var hasMetadata: Bool {
         sourceLabel != nil || branch != nil || linkedPR != nil || agentType != nil
+    }
+
+    /// Compact tag shown on the second row of minimal grid cards (bot name, repo, or branch).
+    var compactTag: String? {
+        if let sourceLabel = NotchOrcaSupport.trimmed(sourceLabel) {
+            return sourceLabel
+        }
+        if let repo = NotchOrcaSupport.trimmed(repo) {
+            return repo
+        }
+        if let branch = NotchOrcaSupport.trimmed(branch) {
+            return branch
+        }
+        return nil
+    }
+
+    /// Shortened headline for compact grid cards, avoiding redundant "repo · " prefixes when repo is already shown as the tag.
+    var shortTitle: String {
+        if let repo = NotchOrcaSupport.trimmed(repo) {
+            let prefix = "\(repo) · "
+            if title.hasPrefix(prefix) {
+                let stripped = String(title.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !stripped.isEmpty {
+                    return stripped
+                }
+            }
+        }
+        return title
     }
 
     var tooltipDetail: String {
@@ -304,16 +333,21 @@ struct NotchOrcaLayoutKey: Equatable {
     let connection: NotchOrcaSnapshot.ConnectionState
     let viewMode: NotchOrcaViewMode
     let filter: NotchOrcaFilter
+    let gridColumns: Int
     let items: [ItemSignature]
 
     init(
         snapshot: NotchOrcaSnapshot,
         filter: NotchOrcaFilter,
-        viewMode: NotchOrcaViewMode
+        viewMode: NotchOrcaViewMode,
+        availableWidth: CGFloat = NotchOrcaSupport.defaultGridWidth
     ) {
         self.connection = snapshot.connection
         self.viewMode = viewMode
         self.filter = filter
+        self.gridColumns = viewMode == .grid
+            ? NotchOrcaSupport.gridColumnCount(for: availableWidth)
+            : 1
         let filtered = NotchOrcaSupport.filterItems(snapshot.items, by: filter)
         self.items = filtered.map { item in
             ItemSignature(
@@ -351,16 +385,38 @@ enum NotchOrcaSupport {
     static let failedEmptyHeight: CGFloat = 156
     static let groupHeaderHeight: CGFloat = 14
     static let groupHeaderSpacing: CGFloat = 5
-    static let groupSpacing: CGFloat = 10
+    static let groupSpacing: CGFloat = 9
     static let streamRowSpacing: CGFloat = 5
+    static let gridColumnSpacing: CGFloat = 6
     static let gridRowSpacing: CGFloat = 6
-    static let gridCardHeight: CGFloat = 66
+    static let gridCardHeight: CGFloat = 46
+    static let gridThreeColumnMinWidth: CGFloat = 460
+    static let defaultGridWidth: CGFloat = 504
     static let bottomPadding: CGFloat = 4
+
+    static func gridColumnCount(for availableWidth: CGFloat) -> Int {
+        availableWidth >= gridThreeColumnMinWidth ? 3 : 2
+    }
+
+    static func estimatedContentHeight(
+        snapshot: NotchOrcaSnapshot,
+        filter: NotchOrcaFilter,
+        viewMode: NotchOrcaViewMode,
+        availableWidth: CGFloat = defaultGridWidth
+    ) -> CGFloat {
+        contentHeight(
+            snapshot: snapshot,
+            filter: filter,
+            viewMode: viewMode,
+            availableWidth: availableWidth
+        )
+    }
 
     static func contentHeight(
         snapshot: NotchOrcaSnapshot,
         filter: NotchOrcaFilter,
-        viewMode: NotchOrcaViewMode
+        viewMode: NotchOrcaViewMode,
+        availableWidth: CGFloat = defaultGridWidth
     ) -> CGFloat {
         switch snapshot.connection {
         case .loading where snapshot.items.isEmpty:
@@ -378,7 +434,7 @@ enum NotchOrcaSupport {
             case .stream:
                 bodyHeight = streamBodyHeight(items: filtered)
             case .grid:
-                bodyHeight = gridBodyHeight(items: filtered)
+                bodyHeight = gridBodyHeight(items: filtered, columns: gridColumnCount(for: availableWidth))
             }
             return ceil(headerBarHeight + headerSpacing + bodyHeight)
         }
@@ -399,14 +455,15 @@ enum NotchOrcaSupport {
         return total + bottomPadding
     }
 
-    private static func gridBodyHeight(items: [NotchOrcaTask]) -> CGFloat {
+    private static func gridBodyHeight(items: [NotchOrcaTask], columns: Int) -> CGFloat {
         let groups = groupItems(items)
         guard !groups.isEmpty else { return 0 }
+        let cols = max(1, columns)
         var total: CGFloat = 0
         for (groupIndex, group) in groups.enumerated() {
             if groupIndex > 0 { total += groupSpacing }
             total += groupHeaderHeight + groupHeaderSpacing
-            let rows = (group.items.count + 1) / 2
+            let rows = (group.items.count + cols - 1) / cols
             if rows > 0 {
                 total += CGFloat(rows) * gridCardHeight + CGFloat(rows - 1) * gridRowSpacing
             }
@@ -458,6 +515,36 @@ enum NotchOrcaSupport {
         }
         var seen = Set<String>()
         return candidates.filter { seen.insert($0).inserted }
+    }
+
+    static func cliEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> [String: String] {
+        var env = base
+        if trimmed(env["HOME"]) == nil, !homeDirectory.isEmpty {
+            env["HOME"] = homeDirectory
+        }
+        let standardPaths = [
+            "/Applications/Orca.app/Contents/Resources/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        var mergedPaths: [String] = []
+        if let existing = env["PATH"] {
+            for entry in existing.split(separator: ":") {
+                let dir = String(entry).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !dir.isEmpty { mergedPaths.append(dir) }
+            }
+        }
+        mergedPaths.append(contentsOf: standardPaths)
+        var seen = Set<String>()
+        env["PATH"] = mergedPaths.filter { seen.insert($0).inserted }.joined(separator: ":")
+        return env
     }
 
     static func isTerminalHandle(_ handle: String?) -> Bool {
@@ -974,7 +1061,6 @@ enum NotchOrcaSupport {
             let state = resolveAgentState(
                 agent: agent,
                 workspaceNeedsYouCount: worktree.needsYouCount,
-                workspaceUnread: worktree.unread,
                 worktreeLastOutputAt: worktree.lastOutputAt,
                 worktreeLastActivityAt: worktree.lastActivityAt,
                 now: now
@@ -983,6 +1069,7 @@ enum NotchOrcaSupport {
                 return nil
             }
 
+            let isUnread = state.groupKind == .recent && (agent.activityUnread || worktree.unread)
             let title = gitTaskTitle(worktree: worktree, agent: agent)
             let subtitle = taskSubtitle(agent: agent, title: title, worktree: worktree)
             let jump = resolveJumpAction(
@@ -1007,6 +1094,7 @@ enum NotchOrcaSupport {
                 agentType: agent.formattedAgentType,
                 toolName: agent.toolName,
                 state: state,
+                isUnread: isUnread,
                 workingStartedAt: workingStart,
                 lastActivityAt: activityTime,
                 jumpAction: jump.action,
@@ -1061,6 +1149,7 @@ enum NotchOrcaSupport {
                 agentType: nil,
                 toolName: nil,
                 state: state,
+                isUnread: state.groupKind == .recent && worktree.unread,
                 workingStartedAt: nil,
                 lastActivityAt: workspaceActivity,
                 jumpAction: jump.action,
@@ -1097,7 +1186,6 @@ enum NotchOrcaSupport {
                 let state = resolveAgentState(
                     agent: agent,
                     workspaceNeedsYouCount: isNewest ? worktree.needsYouCount : 0,
-                    workspaceUnread: isNewest ? worktree.unread : false,
                     worktreeLastOutputAt: isNewest ? worktree.lastOutputAt : nil,
                     worktreeLastActivityAt: isNewest ? worktree.lastActivityAt : nil,
                     now: now
@@ -1106,6 +1194,8 @@ enum NotchOrcaSupport {
                     return nil
                 }
 
+                let isUnread = state.groupKind == .recent
+                    && (agent.activityUnread || (isNewest && worktree.unread))
                 let title = botTaskTitle(botName: botName, agent: agent)
                 let subtitle = botTaskSubtitle(botName: botName, agent: agent, title: title)
                 let jump = resolveJumpAction(
@@ -1130,6 +1220,7 @@ enum NotchOrcaSupport {
                     agentType: agent.formattedAgentType,
                     toolName: agent.toolName,
                     state: state,
+                    isUnread: isUnread,
                     workingStartedAt: workingStart,
                     lastActivityAt: entry.activityTime,
                     jumpAction: jump.action,
@@ -1172,6 +1263,7 @@ enum NotchOrcaSupport {
                 agentType: nil,
                 toolName: nil,
                 state: state,
+                isUnread: state.groupKind == .recent && worktree.unread,
                 workingStartedAt: nil,
                 lastActivityAt: workspaceActivity,
                 jumpAction: .openAppOnly,
@@ -1193,7 +1285,6 @@ enum NotchOrcaSupport {
     private static func resolveAgentState(
         agent: RawAgent,
         workspaceNeedsYouCount: Int,
-        workspaceUnread: Bool,
         worktreeLastOutputAt: TimeInterval?,
         worktreeLastActivityAt: TimeInterval?,
         now: Date
@@ -1201,7 +1292,8 @@ enum NotchOrcaSupport {
         let primary = trimmed(agent.state)?.lowercased()
         let secondary = trimmed(agent.activityStatus)?.lowercased()
 
-        // 1. Explicit needs-you always takes top priority.
+        // 1. Explicit needs-you / waiting-for-human / blocked always takes top priority.
+        // Note: unread finished tasks are NEVER promoted to .needsYou.
         if workspaceNeedsYouCount > 0
             || primary.map(isNeedsYouKeyword) == true
             || secondary.map(isNeedsYouKeyword) == true {
@@ -1218,12 +1310,7 @@ enum NotchOrcaSupport {
             return .idle
         }
 
-        // 3. Unread (only for non-working agents).
-        if agent.activityUnread || workspaceUnread {
-            return .unread
-        }
-
-        // 4. Done vs Idle.
+        // 3. Done vs Idle (unread is preserved orthogonally via task.isUnread, never disguising done as needsYou).
         if primary.map(isDoneKeyword) == true || secondary.map(isDoneKeyword) == true {
             return .done
         }
@@ -1235,13 +1322,11 @@ enum NotchOrcaSupport {
         let secondary = trimmed(worktree.sidebarStatus)?.lowercased()
 
         // Outer worktree.status == "working" without any concrete working agent is NEVER .working.
+        // Unread without an explicit needs-you / blocked status is NEVER .needsYou.
         if worktree.needsYouCount > 0
             || primary.map(isNeedsYouKeyword) == true
             || secondary.map(isNeedsYouKeyword) == true {
             return .needsYou
-        }
-        if worktree.unread {
-            return .unread
         }
         if primary.map(isDoneKeyword) == true || secondary.map(isDoneKeyword) == true {
             return .done
@@ -1440,8 +1525,12 @@ enum NotchOrcaSupport {
 
     private static func isNeedsYouKeyword(_ value: String) -> Bool {
         switch value {
-        case "needs-you", "needs_you", "needsyou", "waiting", "waiting_for_input",
-             "waiting-for-input", "approval", "permission", "blocked", "attention", "question":
+        case "needs-you", "needs_you", "needsyou",
+             "waiting", "waiting_input", "waiting-input",
+             "waiting_for_input", "waiting-for-input",
+             "waiting_for_user", "waiting-for-user",
+             "waitingonhuman", "waiting_on_human", "waiting-on-human",
+             "approval", "permission", "blocked", "attention", "question":
             return true
         default:
             return false
