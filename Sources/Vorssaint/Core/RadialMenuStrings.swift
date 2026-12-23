@@ -361,7 +361,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Verberg lijst",
         trackpadTapLabel: "Open met een tik met vier vingers",
         trackpadTapConflict: "De middelste klik gebruikt al de tik met vier vingers. De tik opent deze cirkel daarom niet.",
-        profileNoTrigger: "Een profiel hier kiezen is alleen bedoeld om het te wijzigen. Geef dit profiel hieronder een sneltoets, muisknop of tik met vier vingers om het te openen."
+        profileNoTrigger: "Een profiel hier kiezen is alleen bedoeld om het te wijzigen. Geef dit profiel hieronder een sneltoets, muisknop of tik met vier vingers om het te openen.",
+        scopeLabel: "Van toepassing op",
+        scopeAllApps: "Alle apps",
+        scopeSpecificApps: "Specifieke apps",
+        scopeAddAppButton: "Voeg app toe…",
+        scopeRemoveAppLabel: "Verwijder app",
+        scopeAppsEmpty: "Voeg minstens één app toe om automatisch naar deze cirkel over te schakelen.",
+        scopeBadgeGeneral: "Alle apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Volg trigger van algemene cirkel",
+        inheritGeneralTriggerCaption: "Gebruikt de sneltoets, muisknop en tik met vier vingers van de algemene cirkel."
     )
 
     static let ptBR = RadialMenuFeatureStrings(
@@ -927,7 +937,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Oculta la llista",
         trackpadTapLabel: "Obre fent un toc amb quatre dits",
         trackpadTapConflict: "El clic central ja fa servir el toc amb quatre dits, de manera que aquest toc no obre la roda.",
-        profileNoTrigger: "Si tries un perfil aquí, només l’edites. Per obrir aquest perfil, assigna-li una drecera, un botó del ratolí o el toc amb quatre dits de sota."
+        profileNoTrigger: "Si tries un perfil aquí, només l’edites. Per obrir aquest perfil, assigna-li una drecera, un botó del ratolí o el toc amb quatre dits de sota.",
+        scopeLabel: "S’aplica a",
+        scopeAllApps: "Totes les apps",
+        scopeSpecificApps: "Apps específiques",
+        scopeAddAppButton: "Afegeix una app…",
+        scopeRemoveAppLabel: "Elimina l’app",
+        scopeAppsEmpty: "Afegeix almenys una app per canviar automàticament a aquesta roda.",
+        scopeBadgeGeneral: "Totes les apps",
+        scopeBadgeAppsFormat: "%d apps",
+        inheritGeneralTriggerLabel: "Segueix l’activador de la roda general",
+        inheritGeneralTriggerCaption: "Fa servir la drecera, el botó del ratolí i el toc amb quatre dits de la roda general."
     )
 
     static let sk = RadialMenuFeatureStrings(
@@ -1147,7 +1167,17 @@ extension RadialMenuFeatureStrings {
         hideListButton: "Skrýt seznam",
         trackpadTapLabel: "Otevřít klepnutím čtyřmi prsty",
         trackpadTapConflict: "Prostřední kliknutí už používá klepnutí čtyřmi prsty, takže toto klepnutí kolo neotevře.",
-        profileNoTrigger: "Zde pouze vybíráte profil, který upravujete. Aby se tento profil otevíral, přiřaďte mu níže zkratku, tlačítko myši nebo klepnutí čtyřmi prsty."
+        profileNoTrigger: "Zde pouze vybíráte profil, který upravujete. Aby se tento profil otevíral, přiřaďte mu níže zkratku, tlačítko myši nebo klepnutí čtyřmi prsty.",
+        scopeLabel: "Platí pro",
+        scopeAllApps: "Všechny aplikace",
+        scopeSpecificApps: "Konkrétní aplikace",
+        scopeAddAppButton: "Přidat aplikaci…",
+        scopeRemoveAppLabel: "Odebrat aplikaci",
+        scopeAppsEmpty: "Přidejte alespoň jednu aplikaci pro automatické přepnutí na toto kolo.",
+        scopeBadgeGeneral: "Všechny aplikace",
+        scopeBadgeAppsFormat: "%d aplikací",
+        inheritGeneralTriggerLabel: "Převzít spouštěč obecného kola",
+        inheritGeneralTriggerCaption: "Použije zkratku, tlačítko myši a klepnutí čtyřmi prsty obecného kola."
     )
 
     static let de = RadialMenuFeatureStrings(
